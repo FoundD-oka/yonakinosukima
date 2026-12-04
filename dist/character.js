@@ -206,7 +206,7 @@ function createCharacterPainter() {
   const spinAxis=new THREE.Vector3();
   const tipOffset=new THREE.Vector2(),tipVelocity=new THREE.Vector2(),target=new THREE.Vector2();
   const belly=new THREE.Vector2(),bellyVelocity=new THREE.Vector2(),bellyTarget=new THREE.Vector2();
-  let lastPaint=-Infinity;
+  let lastPaint=-Infinity,crownHeight=1,crownVelocity=0,crownLag=0;
   function spring(offset,velocity,goal,stiffness,damping,dt){
     velocity.x+=((goal.x-offset.x)*stiffness-damping*velocity.x)*dt;
     velocity.y+=((goal.y-offset.y)*stiffness-damping*velocity.y)*dt;
@@ -216,7 +216,7 @@ function createCharacterPainter() {
   // stretch into a tail while the face stays broad enough to read.
   function warpPoint(out,x,y,z,t,smear){
     const tip=t*t,mid=4*t*(1-t),r=1-.48*smear*t;
-    out.set(x*r+tipOffset.x*tip+belly.x*mid, y+smear*(2.55*tip-.17),
+    out.set(x*r+tipOffset.x*tip+belly.x*mid, y+smear*(2.55*tip-.17)+crownLag*tip,
             z*r+tipOffset.y*tip+belly.y*mid);
     return out;
   }
@@ -229,7 +229,7 @@ function createCharacterPainter() {
         const r=1-.48*smear*t,nx=normals[j]/r,nz=normals[j+2]/r;
         const dx=(-.48*smear*x+2*t*tipOffset.x+4*(1-2*t)*belly.x)/span;
         const dz=(-.48*smear*z+2*t*tipOffset.y+4*(1-2*t)*belly.y)/span;
-        norm.array[j]=nx;norm.array[j+1]=(normals[j+1]-dx*nx-dz*nz)/(1+5.10*t*smear/span);norm.array[j+2]=nz;
+        norm.array[j]=nx;norm.array[j+1]=(normals[j+1]-dx*nx-dz*nz)/(1+(5.10*smear+2*crownLag)*t/span);norm.array[j+2]=nz;
       }
       pos.needsUpdate=true;norm.needsUpdate=true;
     }
@@ -253,17 +253,22 @@ function createCharacterPainter() {
                .25*reach-.27*tuck+.13*Math.sin(pitch)+.11*Math.sin(spin)*axisX);
     const elapsed=time-lastPaint;
     if(elapsed>.25||elapsed<0){
+      crownHeight=h;crownVelocity=0;
       tipOffset.copy(target);belly.copy(bellyTarget);tipVelocity.set(0,0);bellyVelocity.set(0,0);
     }else{
       const steps=Math.max(1,Math.ceil(elapsed*120)),dt=elapsed/steps;
       for(let j=0;j<steps;j++){
+        crownVelocity+=((h-crownHeight)*200-crownVelocity*15)*dt;
+        crownHeight+=crownVelocity*dt;
         spring(belly,bellyVelocity,bellyTarget,250,17,dt);
         spring(tipOffset,tipVelocity,target,132,10,dt);
       }
     }
+    // The crown keeps falling briefly after the base has taken the impact.
+    crownLag=Math.max(-.30,Math.min(.30,(crownHeight-h)*.93));
     lastPaint=time;flexGel(smear);
     warpPoint(bead.position,.47,.98+.03*breath+.04*reach,-.015,1,smear);
-    bead.position.x+=tipVelocity.x*.031;bead.position.y+=.045*smear;
+    bead.position.x+=tipVelocity.x*.031;bead.position.y+=.045*smear-.024*crownVelocity;
     for(let i=0;i<eyes.length;i++){
       const a=(i*2-1)*.318+.123*look,eye=eyes[i];
       warpPoint(eye.position,...surfacePoint(a,eyeY),heightAt(eyeY),smear);eye.rotation.y=a*.8;

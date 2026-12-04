@@ -19,8 +19,9 @@
   let combo=0, idleDeadline=null, strokeProtectsCombo=false, barValue=-1;
   let strokeDistance=0,strokeBounds=null;
   const ramp=(t,a,b)=>ease(limit((t-a)/(b-a),0,1));
-  let action, heading, windupOrigin, entryRoll, exitRoll;
+  let action,heading,entryRoll,exitRoll;
   let entryPose,exitPose,exitSide;
+  let trip=null,motion=portalTricks.neutral();
   const exits=['peek','ribbon','roll','rocket'];
   const exitLength={peek:1.26,ribbon:.94,roll:1.03,rocket:.86};
   let exitStyle;
@@ -69,7 +70,7 @@
     if(pointer!==null && board.hasPointerCapture(pointer)) board.releasePointerCapture(pointer);
     pointer=null;stroke=null;cursor=null;everDrawn=false;wrongUntil=0;guideAge=0;
     moveIndex.fill(0);effects.reset();combo=0;strokeProtectsCombo=false;barValue=-1;
-    action=null;entryPose=exitPose=null;actorScale=startScale=1;queue=[];gates=[];current=null;actor={...center};completed=0;next='entry';setState('idle');
+    action=null;trip=null;motion=portalTricks.neutral();entryPose=exitPose=null;actorScale=startScale=1;queue=[];gates=[];current=null;actor={...center};completed=0;next='entry';setState('idle');
   }
   function resize() {
     const rect=board.getBoundingClientRect();
@@ -79,7 +80,14 @@
     board.width=Math.round(width*ratio);board.height=Math.round(height*ratio);
     ctx.setTransform(board.width/width,0,0,board.height/height,0,0);
     effects.resize(width,height,radius);
-    if(gates) for(const g of gates) measure(g);
+    if(gates)for(const g of gates)measure(g);
+    if(trip&&(state==='approach'||state==='return')){
+      const at=motion.index,phase=motion.phase;
+      trip=makeTrip(state==='return');duration=trip.plan.duration;
+      const part=trip.plan.parts[Math.min(at,trip.plan.parts.length-1)];
+      elapsed=part.start+part.duration*phase;
+      placeOnTrip();
+    }
   }
 
   function measure(g) {
@@ -142,7 +150,7 @@
     heading=d>.5?point(dx/d,dy/d):point(-current.side.x,-current.side.y);
     entryRoll=Math.atan2(-current.side.x,-current.side.y);
     entryPose=previousPose;
-    windupOrigin={...start};
+    trip=null;motion=portalTricks.neutral();
     setState('anticipate',clips[action].windup*(reduced?.72:1));
   }
   function beginExit(){
@@ -152,8 +160,44 @@
     exitRoll=Math.atan2(-exitSide.x,-exitSide.y);
     setState('exit',reduced?.52:exitLength[exitStyle]);ping('exit');
   }
-  function charge(u){return ramp(u,.15,.69);}
+  // The eyes lead, mass loads onto the floor, then the body extends against it.
+  function charge(u){return ramp(u,.22,.68)*(1-ramp(u,.79,1));}
   const pulse=(u,a,b)=>Math.sin(Math.PI*ramp(u,a,b));
+  function makeTrip(home){
+    const from=px(start),to=home?px(center):poseAt(current,.88);
+    const dx=to.x-from.x,dy=to.y-from.y,length=Math.hypot(dx,dy)||1;
+    const normal=point(-dy/length,dx/length);
+    const scale=home?1:Math.min(startScale,current.scale);
+    function waypoint(progress,lane){
+      const p=lerp(from,to,progress);
+      // Limit only the lateral offset at each foothold, before solving the jump.
+      const r=radius*scale*.86;
+      return point(p.x+limit(normal.x*lane*radius,Math.min(0,r-p.x),Math.max(0,width-r-p.x)),
+                   p.y+limit(normal.y*lane*radius,Math.min(0,r-p.y),Math.max(0,height-r-p.y)));
+    }
+    function clearance(a,b,sa,sb){
+      const room=p=>Math.max(0,p.y/radius-1.14*Math.max(startScale,home?1:current.scale));
+      // Exact maximum height of an arc below the top edge for sloped endpoints.
+      return (Math.sqrt(room(waypoint(a,sa)))+Math.sqrt(room(waypoint(b,sb))))**2/4;
+    }
+    const homeHeight={peek:1.12,ribbon:.68,roll:.95,rocket:1.52};
+    const first=home?homeHeight[exitStyle]*(.68+.32*limit(length/(3*radius),0,1)):0;
+    const clip=home?{heights:[first,first*.14],stops:[.90,1],pause:.133,settle:.24}:clips[action];
+    const plan=portalTricks.plan(clip,clearance,scale,reduced);
+    for(const segment of plan.parts){
+      segment.a=waypoint(segment.from,segment.sideFrom);
+      segment.b=waypoint(segment.to,segment.sideTo);
+    }
+    return {plan,home,dir:point(dx/length,dy/length)};
+  }
+  function placeOnTrip(){
+    motion=portalTricks.sample(trip.plan,elapsed,trip.home?'return':action);
+    const seg=trip.plan.parts[motion.index];
+    const pathFraction=seg.to!==seg.from?(motion.travel-seg.from)/(seg.to-seg.from):0;
+    const ground=lerp(seg.a,seg.b,pathFraction);
+    ground.y-=motion.lift*radius;actor=unit(ground);
+    actorScale=mix(startScale,trip.home?1:current.scale,motion.travel);
+  }
   function exitOffset(u){
     if(reduced)return mix(-1,1,ease(u));
     switch(exitStyle){
@@ -171,7 +215,8 @@
     return plus(p,current.t,reduced?0:radius*current.scale*sway);
   }
   function takeInput(){
-    if((state==='idle'||state==='return')&&queue[0]?.role==='entry') beginEntry();
+    const feetDown=state==='return'&&motion.kind==='contact'&&motion.phase>=.32;
+    if((state==='idle'||feetDown)&&queue[0]?.role==='entry')beginEntry();
     else if(state==='inside'&&queue[0]?.role==='exit') beginExit();
   }
   function commit(samples) {
@@ -190,35 +235,20 @@
     elapsed+=dt;
     const u=duration?limit(elapsed/duration,0,1):0;
     if(state==='anticipate'){
-      const clip=clips[action], power=charge(u)*(reduced?.32:1), p=px(windupOrigin);
-      const margin=Math.min(radius*actorScale,width/2,height/2);
-      p.x=limit(p.x-heading.x*radius*clip.recoil*power,margin,width-margin);
-      p.y=limit(p.y+radius*clip.coil*.26*power-heading.y*radius*clip.recoil*power,margin,height-margin);
-      actor=unit(p);
+      // The base stays planted through the entire wind-up.
+      actor={...start};
       if(u===1){
-        start={...actor};setState('approach',clip.flight);ping('approach');
-        effects.burst(px(actor),Math.atan2(heading.y,heading.x),'launch');
+        start={...actor};trip=makeTrip(false);setState('approach',trip.plan.duration);
+        placeOnTrip();ping('approach');effects.burst(px(actor),Math.atan2(heading.y,heading.x),'launch');
       }
     } else if(state==='approach'){
-      const from=px(start),to=poseAt(current,.80);
-      const path=portalTricks.path(action,u,heading,reduced);
-      const p=lerp(from,to,path.travel);
-      const arc=radius*path.lift;
-      // In the top margin the leap bends inward, leaving space for the flip.
-      const bend=Math.min(from.y,to.y)<radius*1.55 && Math.max(from.y,to.y)<height*.35 ? 1:-1;
-      const room=bend<0?p.y-radius*actorScale:height-p.y-radius*actorScale;
-      p.y+=bend*Math.min(arc,Math.max(0,room));
-      // Limit only the added side-step, so near-edge sequences still meet the slit.
-      const margin=radius*Math.min(startScale,current.scale);
-      p.x+=limit(radius*path.x,Math.min(0,margin-p.x),Math.max(0,width-margin-p.x));
-      p.y+=limit(radius*path.y,Math.min(0,margin-p.y),Math.max(0,height-margin-p.y));
-      // Bend the final approach along the slit normal so the dive flows through the lip.
-      const join=ramp(u,.71,1),lead=.80+.64*(1-u)/.29;
-      actor=unit(lerp(p,poseAt(current,lead),join));
-      actorScale=mix(startScale,current.scale,ramp(u,.21,.98));
-      if(u===1)setState('enter',reduced?.32:.43);
+      placeOnTrip();
+      if(u===1){
+        entryPose=characterPose();entryPose.spin=0;trip=null;motion=portalTricks.neutral();
+        setState('enter',reduced?.30:.37);
+      }
     } else if(state==='enter'){
-      actorScale=current.scale;actor=unit(poseAt(current,mix(.80,-1.42,.48*u+.52*ease(u))));
+      actorScale=current.scale;actor=unit(poseAt(current,mix(.88,-1.42,ease(u))));
       if(u===1){
         effects.burst(current.pos,Math.atan2(current.t.y,current.t.x),'entry');
         setState('inside');takeInput();
@@ -229,20 +259,14 @@
         exitPose=characterPose();exitPose.spin=0;completed++;combo++;
         effects.setCount(combo);effects.burst(current.pos,Math.atan2(current.t.y,current.t.x),'score');
         playComboChord();close(current);start={...actor};startScale=actorScale;current=null;
-        setState('return',limit(.72+dist(px(start),px(center))/690,.75,1.55));takeInput();
+        trip=makeTrip(true);setState('return',trip.plan.duration);placeOnTrip();
       }
     } else if(state==='return'){
-      const land=.72,progress=reduced?ease(u):ramp(u,0,land);
-      actor=lerp(start,center,progress);actorScale=mix(startScale,1,ramp(u,0,.64));
-      const margin=radius*actorScale*1.08, p=px(actor);
-      if(!reduced){
-        const carry=radius*startScale*.66*pulse(u,0,.52);
-        p.x+=exitSide.x*carry;p.y+=exitSide.y*carry;
-        const height=exitStyle==='ribbon'?.24:exitStyle==='rocket'?1.12:.65;
-        p.y-=radius*(height*pulse(u,0,land)+.19*pulse(u,.77,.94));
+      placeOnTrip();
+      if(u===1){
+        trip=null;motion=portalTricks.neutral();actor={...center};setState('idle');
       }
-      actor=unit(point(limit(p.x,margin,width-margin),limit(p.y,margin,height-margin)));
-      if(u===1){actor={...center};setState('idle');}
+      takeInput();
     }
     gates=gates.filter(g=>g.closed===null||time-g.closed<.45);
     if(wrongUntil && wrongUntil<=time){wrongUntil=0;refresh();}
@@ -290,6 +314,30 @@
     ctx.lineTo(end.x,end.y);ctx.lineTo(end.x+side.x*far,end.y+side.y*far);
     ctx.lineTo(begin.x+side.x*far,begin.y+side.y*far);ctx.closePath();ctx.clip();
   }
+  function travellingPose(pose){
+    const m=motion,home=trip.home,dir=trip.dir,k=reduced?.25:1;
+    const air=m.kind==='air',last=m.index===trip.plan.parts.length-1;
+    const airborne=air?Math.sin(Math.PI*m.phase):0;
+    const rising=air?limit(-m.speed/8,0,1):0,falling=air?limit(m.speed/9,0,1):0;
+    pose.breath=0;pose.ground=air?0:1;
+    pose.look=dir.x*(home?.78:1);
+    pose.yaw+=.27*dir.x;
+    pose.roll=-dir.x*.19*airborne*k;
+    pose.squash=m.press-(.15*rising+.095*falling)*k;
+    pose.reach=(.24*rising+.15*falling)*k;
+    pose.tuck=.25*airborne*k;
+    pose.bend=dir.x*(.24*rising-.24*falling+.88*m.press)*k;
+    pose.blink=Math.max(m.press*1.85,last&&home?.45*pulse(m.phase,.24,.67):0);
+    if(!home)portalTricks.pose(action,pose,m,dir,reduced);
+    if(home&&queue[0]?.role==='entry'){
+      const gate=queue[0],target=limit((gate.pos.x-px(actor).x)/(radius*1.5),-1,1);
+      pose.look=mix(pose.look,target,ramp(time-gate.birth,0,.16));
+    }
+    // Ease in from the exact planted takeoff pose and ease out after contact.
+    if(home&&m.index===0)return blended(exitPose,pose,ramp(elapsed,0,.095));
+    if(home&&last)return blended(pose,{...rest(),ground:1},ramp(m.phase,.45,1));
+    return pose;
+  }
   function characterPose(){
     const pose=rest(), u=duration?limit(elapsed/duration,0,1):0;
     const breathing=reduced?0:Math.sin(time*2.1);
@@ -298,28 +346,17 @@
     if(state==='idle'){
       pose.ground=1;
       if(!reduced){
-        const cycle=elapsed%7.2;
-        const glance=pulse(cycle,1.0,2.16)-.85*pulse(cycle,2.05,3.34);
-        const wiggle=pulse(cycle,4.44,5.53)*Math.sin((cycle-4.44)*7.9);
-        pose.look=.86*glance;pose.yaw+=.32*glance;
-        pose.bend=.21*glance+.45*wiggle;pose.roll=.105*wiggle;
-        pose.squash=.13*pulse(cycle,4.22,4.71)-.075*pulse(cycle,4.73,5.12);
+        // Quiet enough to read the single curious tilt; the eyes arrive first.
+        const cycle=elapsed%6.4;
+        const look=ramp(cycle,1.02,1.23)*(1-ramp(cycle,2.38,2.84));
+        const tilt=ramp(cycle,1.16,1.80)*(1-ramp(cycle,2.32,2.93));
+        const hand=Math.floor(elapsed/6.4)%2===0?1:-1;
+        pose.look=.82*look*hand;pose.yaw+=.22*tilt*hand;
+        pose.roll=-.12*tilt*hand;pose.bend=.27*tilt*hand;
       }
       return pose;
     }
-    if(state==='return'){
-      pose.ground=ramp(u,.55,.72);
-      const moving=blended(exitPose||pose,pose,ramp(u,0,.44));
-      if(!reduced){
-        const impact=pulse(u,.66,.79),rebound=pulse(u,.78,.89),settle=pulse(u,.87,.99);
-        const side=Math.abs(exitSide.x)>.16?exitSide.x:(start.x<.5?1:-1);
-        moving.squash+=.45*impact-.16*rebound+.10*settle;
-        moving.bend+=side*(.38*pulse(u,.05,.58)-.64*impact+.32*rebound);
-        moving.roll+=side*.19*pulse(u,.03,.67);
-        moving.blink=Math.max(moving.blink,.86*impact);
-      }
-      return moving;
-    }
+    if(state==='approach'||state==='return')return travellingPose(pose);
     if(state==='exit'){
       const side=current.side,hand=current.t.x<0?-1:1;
       pose.blink=0;pose.breath=0;
@@ -348,6 +385,10 @@
           pose.blink=.71*pulse(u,.26,.42);break;
         }
       }
+      // The rim supports the last squeeze before the return jump.
+      const brace=ramp(u,.84,.91)*(1-ramp(u,.94,1));
+      pose.squash+=.18*brace;pose.bend+=.17*side.x*brace;
+      pose.ground=ramp(u,.83,.96);pose.smear*=.45;
       return pose;
     }
     const clip=clips[action], strength=reduced?.28:1;
@@ -355,32 +396,19 @@
     pose.yaw=.63*heading.x;
     if(state==='anticipate'){
       const c=charge(u);
-      pose.ground=1;pose.squash=clip.coil*c*strength;
-      pose.bend=heading.x*(.29*ramp(u,0,.30)-.67*c)*strength;
-      pose.look=heading.x*(1+.24*pulse(u,0,.48));
-      pose.roll=heading.x*.21*c*strength;
-      pose.pitch=.05+.18*c*strength;pose.tuck=.66*c;pose.reach=0;
-      return blended(entryPose,pose,ramp(u,0,.25));
+      const focus=ramp(u,0,.27),turn=ramp(u,.15,.54);
+      pose.ground=1;pose.squash=(clip.coil*c-.12*ramp(u,.82,1))*strength;
+      pose.look=heading.x*focus;
+      pose.yaw=mix(entryPose.yaw,.48*heading.x,turn);
+      pose.roll=-heading.x*.11*turn*strength;pose.bend=heading.x*(.19*turn-.35*c)*strength;
+      pose.pitch=.05+.10*c*strength;pose.tuck=.30*c;
+      return blended(entryPose,pose,ramp(u,0,.20));
     }
-    const diveRoll=entryRoll*(reduced?.12:1);
-    if(state==='approach'){
-      const spring=action==='catapult'?1-ramp(u,.22,.40):1-ramp(u,0,.19), airborne=Math.sin(Math.PI*u);
-      const settle=ramp(u,.57,1);
-      pose.ground=spring;pose.bend=heading.x*(-.38*spring+.43*pulse(u,.10,.55))*strength;
-      pose.smear=.32*ramp(u,.67,1)*strength;
-      pose.squash=clip.coil*spring*strength-.22*Math.sin(Math.PI*ramp(u,0,.46))*strength;
-      pose.tuck=mix(.66,.48,1-spring)+.41*airborne;
-      pose.pitch=.05+.18*spring*strength+.22*airborne*strength;
-      pose.reach=(1-spring)*(.73-.46*airborne);
-      pose.roll=heading.x*.21*spring*strength+diveRoll*settle-heading.x*.36*airborne*strength;
-      portalTricks.pose(action,pose,u,heading,reduced);
-      return pose;
-    }
-    pose.smear=(.32+.59*pulse(u,0,.77)-.32*ramp(u,.70,1))*strength;
-    pose.bend=-heading.x*.36*pulse(u,.1,.86)*strength;
-    pose.roll=diveRoll;pose.tuck=.48+.34*ramp(u,0,.62);
-    pose.reach=.73*(1-ramp(u,0,.7));pose.pitch=.05;
-    return pose;
+    const dive=ramp(u,0,.65);
+    pose.ground=1-dive;pose.roll=entryRoll*dive*strength;
+    pose.smear=.45*pulse(u,.14,.93)*strength;pose.reach=.47*dive;
+    pose.bend=-heading.x*.25*pulse(u,.05,.88)*strength;
+    return blended(entryPose,pose,ramp(u,0,.39));
   }
 
   function drawActor(){
@@ -388,21 +416,23 @@
     const u=duration?limit(elapsed/duration,0,1):0;
     const crossing=state==='enter'||state==='exit';
     const p=px(actor),r=radius*actorScale;
-    const bob=reduced?0:Math.sin(time*2.1)*2.7*(state==='idle'?1:state==='return'?ramp(u,0,.65):0);
-    const shadowFade = state==='idle'||state==='anticipate'?1:state==='approach'?1-ramp(u,0,.57):state==='return'?ease(u):0;
+    const z=motion.lift*radius;
+    const separation=z/Math.max(1,r);
+    const shadowFade=state==='enter'?1-ramp(u,0,.58):state==='exit'?ramp(exitOffset(u),.18,1):1;
     if(shadowFade>.005){
-      const groundY=state==='return'?mix(px(start).y,height*.5,reduced?ease(u):ramp(u,0,.72)):p.y;
-      ctx.save();ctx.translate(p.x,groundY+r*.77);ctx.scale(r*.81,r*.14);
+      // This is the projection onto the play surface, including while airborne.
+      const spread=1+.19*separation;
+      ctx.save();ctx.translate(p.x,p.y+z+r*.70);ctx.scale(r*.84*spread,r*.13*spread);
       const s=ctx.createRadialGradient(0,0,0,0,0,1);
-      s.addColorStop(0,'rgba(62,38,94,'+(.19*shadowFade)+')');s.addColorStop(.56,'rgba(71,46,99,'+(.10*shadowFade)+')');s.addColorStop(1,'rgba(60,37,91,0)');
+      s.addColorStop(0,'rgba(62,38,94,'+(.31*shadowFade/(1+.65*separation))+')');s.addColorStop(.56,'rgba(71,46,99,'+(.14*shadowFade/(1+.65*separation))+')');s.addColorStop(1,'rgba(60,37,91,0)');
       ctx.fillStyle=s;ctx.fillRect(-1,-1,2,2);ctx.restore();
     }
     ctx.save();if(crossing)clipGate(current);
     effects.aura(p,r,state,time);
     const frame=paintCharacter(time,characterPose());
     const extent=r*1.917*(frame.characterView||1.66);
-    ctx.drawImage(frame,p.x-extent/2,p.y-extent/2+bob,extent,extent);
-    if(state==='approach')effects.rememberPose(frame,p.x,p.y+bob,extent,time);
+    ctx.drawImage(frame,p.x-extent/2,p.y-extent/2,extent,extent);
+    if(state==='approach')effects.rememberPose(frame,p.x,p.y,extent,time);
     ctx.restore();
   }
   function drawStroke(){
@@ -428,9 +458,15 @@
     ctx.beginPath();ctx.moveTo(-4,-7);ctx.lineTo(4,-7);ctx.moveTo(-4,-20);ctx.lineTo(4,-20);ctx.stroke();ctx.restore();
   }
   function render(now){
-    const dt=lastTime===null?0:Math.min((now-lastTime)/1000,.05);
+    const dt=lastTime===null?0:limit((now-lastTime)/1000,0,.12);
     lastTime=now;time+=dt;guideAge+=dt;
-    update(dt);updateComboClock(performance.now());
+    // Carry leftover time through takeoff / landing even on a slow display.
+    let remaining=dt;
+    while(remaining>1e-8){
+      const step=duration?Math.min(remaining,Math.max(1e-8,duration-elapsed)):remaining;
+      update(step);remaining-=step;
+    }
+    updateComboClock(performance.now());
     effects.tick(dt,px(actor),state==='approach'||state==='return',actorScale);
     ctx.clearRect(0,0,width,height);effects.drawWorld(time);effects.drawTrail(time);effects.drawRings();
     gates.forEach(drawGate);drawGuide();drawActor();effects.drawFront();drawStroke();
