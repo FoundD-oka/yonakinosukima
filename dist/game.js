@@ -16,7 +16,7 @@
   const moveIndex=[0,0,0];
   const effects=createComboEffects(ctx,reduced);
   const idleLimit=5000;
-  let combo=0, idleDeadline=null, strokeProtectsCombo=false, barValue=-1;
+  let combo=0, idleDeadline=null, strokeProtectsCombo=false;
   let strokeDistance=0,strokeBounds=null;
   const ramp=(t,a,b)=>ease(limit((t-a)/(b-a),0,1));
   let action,heading,entryRoll,exitRoll;
@@ -45,13 +45,11 @@
     const entry=next==='entry';
     $('state').textContent=state==='approach'?clips[action].name:stateName[state];
     $('state').parentElement.dataset.mode=state==='idle'?'idle':['inside','exit','return'].includes(state)?'exit':'active';
-    $('count').textContent=String(completed).padStart(2,'0');
-    $('combo').textContent=String(combo).padStart(2,'0');
     document.body.dataset.heat=String(effects.levelFor(combo));
     document.body.dataset.next=next;
     for (const el of document.querySelectorAll('.step')) el.classList.toggle('active',el.classList.contains(next));
     $('prompt').textContent=entry?(everDrawn?'次の入口を描こう':'入口を描いてみよう'):'出口を描いてみよう';
-    $('detail').textContent=wrongUntil>time?'もう少し長く、すっと線を引いてね。':entry?(combo>0?'中央で5秒休む前に、次の入口を描こう。':completed?'近くや遠くに線を引いて、動きを見てみてね。':'好きな場所に、指やマウスで線を引いてね。'):'出てきてほしい場所に、もう一本線を引いてね。';
+    $('detail').textContent=wrongUntil>time?'もう少し長く、すっと線を引いてね。':entry?(combo>0?'続けて描くと、スライムの力が育つよ。':completed?'近くや遠くに線を引いて、動きを見てみてね。':'好きな場所に、指やマウスで線を引いてね。'):'出てきてほしい場所に、もう一本線を引いてね。';
   }
   function setState(value,seconds=0) {
     state=value;elapsed=0;duration=seconds;
@@ -62,14 +60,11 @@
     if(idleDeadline!==null && now>=idleDeadline && !strokeProtectsCombo){
       combo=0;idleDeadline=null;effects.setCount(0);refresh();
     }
-    const remaining=combo===0?0:idleDeadline===null||strokeProtectsCombo?1:limit((idleDeadline-now)/idleLimit,0,1);
-    const percent=Math.round(remaining*100);
-    if(percent!==barValue){$('combo-time').style.transform='scaleX('+percent/100+')';barValue=percent;}
   }
   function reset() {
     if(pointer!==null && board.hasPointerCapture(pointer)) board.releasePointerCapture(pointer);
     pointer=null;stroke=null;cursor=null;everDrawn=false;wrongUntil=0;guideAge=0;
-    moveIndex.fill(0);effects.reset();combo=0;strokeProtectsCombo=false;barValue=-1;
+    moveIndex.fill(0);effects.reset();combo=0;strokeProtectsCombo=false;
     action=null;trip=null;motion=portalTricks.neutral();entryPose=exitPose=null;actorScale=startScale=1;queue=[];gates=[];current=null;actor={...center};completed=0;next='entry';setState('idle');
   }
   function resize() {
@@ -149,12 +144,16 @@
     moveIndex[band]=(moveIndex[band]+1)%choices.length;
     heading=d>.5?point(dx/d,dy/d):point(-current.side.x,-current.side.y);
     entryRoll=Math.atan2(-current.side.x,-current.side.y);
+    current.element=effects.levelFor(combo);
     entryPose=previousPose;
     trip=null;motion=portalTricks.neutral();
-    setState('anticipate',clips[action].windup*(reduced?.72:1));
+    setState('anticipate',(clips[action].windup+.25)*(reduced?.72:1));
   }
   function beginExit(){
-    close(current);selectGate(queue.shift());
+    const source=current;
+    close(source);selectGate(queue.shift());
+    current.element=source.element;
+    current.litAt=source.litAt===null?null:time;
     actor=unit(poseAt(current,-1));actorScale=current.scale;
     exitSide={...current.side};exitStyle=exits[completed%exits.length];
     exitRoll=Math.atan2(-exitSide.x,-exitSide.y);
@@ -220,7 +219,7 @@
     else if(state==='inside'&&queue[0]?.role==='exit') beginExit();
   }
   function commit(samples) {
-    const g={samples,role:next,birth:time,activated:null,closed:null};
+    const g={samples,role:next,birth:time,activated:null,closed:null,element:0,litAt:null};
     measure(g);
     const xs=g.line.map(p=>p.x),ys=g.line.map(p=>p.y);
     if(g.length<19 || Math.hypot(Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys))<14){
@@ -237,6 +236,7 @@
     if(state==='anticipate'){
       // The base stays planted through the entire wind-up.
       actor={...start};
+      if(current.litAt===null&&u>=.52)current.litAt=time;
       if(u===1){
         start={...actor};trip=makeTrip(false);setState('approach',trip.plan.duration);
         placeOnTrip();ping('approach');effects.burst(px(actor),Math.atan2(heading.y,heading.x),'launch');
@@ -272,7 +272,8 @@
     if(wrongUntil && wrongUntil<=time){wrongUntil=0;refresh();}
   }
 
-  function ribbon(line,open,style,opacity,phase){
+  function ribbon(g,open,style,opacity,heat){
+    const line=g.line,phase=time*3;
     if(!line || line.length<2 || opacity<.004) return;
     ctx.save();ctx.globalAlpha=opacity;ctx.lineCap='round';ctx.lineJoin='round';
     const a=[],b=[];
@@ -283,9 +284,16 @@
       const nx=(left.y-right.y)/d,ny=(right.x-left.x)/d;
       a.push(point(p.x+nx*w,p.y+ny*w));b.push(point(p.x-nx*w,p.y-ny*w));
     }
-    ctx.beginPath();a.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
-    for(let i=b.length-1;i>=0;i--)ctx.lineTo(b[i].x,b[i].y);ctx.closePath();
-    ctx.fillStyle=style.inside;ctx.shadowColor=style.glow;ctx.shadowBlur=8+open*.55;ctx.fill();ctx.shadowBlur=0;
+    function outline(){
+      ctx.beginPath();a.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
+      for(let i=b.length-1;i>=0;i--)ctx.lineTo(b[i].x,b[i].y);
+      ctx.closePath();
+    }
+    outline();ctx.fillStyle=style.inside;ctx.shadowColor=style.glow;
+    ctx.shadowBlur=8+open*.55;ctx.fill();ctx.shadowBlur=0;
+    if(heat>0){
+      ctx.save();ctx.clip();effects.insideFire(a,b,g,time,heat);ctx.restore();outline();
+    }
     ctx.strokeStyle=style.rim;ctx.lineWidth=2.3;ctx.stroke();
     ctx.beginPath();for(let i=0;i<a.length;i++){const p=a[i];i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y);}
     ctx.lineWidth=1.05;ctx.strokeStyle=style.pale;ctx.stroke();ctx.restore();
@@ -296,8 +304,11 @@
     const opened=active?ease(limit((time-g.activated)/.18,0,1)):0;
     const fade=g.closed===null?1:1-ease(limit((time-g.closed)/.42,0,1));
     const pulse=1+.11*Math.sin((time-g.birth)*4);
-    const breadth=limit(g.length*.082,2,15);
-    ribbon(g.line,(1+opened*breadth)*reveal*fade*pulse,effects.gateColor(styles[g.role]),(.65+.35*opened)*fade,time*3);
+    const heat=g.litAt===null?0:ramp(time-g.litAt,0,.16);
+    const breadth=limit(g.length*.082,2,15)+heat*Math.min(g.length*.071,radius*.30)*(1+.08*g.element);
+    const color=effects.gateColor(styles[g.role],g.element,heat);
+    ribbon(g,(1+opened*breadth)*reveal*fade*pulse,color,(.65+.35*opened)*fade,heat);
+    if(current===g&&state==='exit'&&heat>0)effects.vent(g,radius*g.scale,elapsed/duration,time);
   }
   // Follow the actual drawn edge around its arc-length midpoint. Extend tangentially
   // beyond the lips so short gates and folded strokes have a stable clipping side.
@@ -429,9 +440,24 @@
     }
     ctx.save();if(crossing)clipGate(current);
     effects.aura(p,r,state,time);
-    const frame=paintCharacter(time,characterPose());
+    const pose=characterPose(),tier=effects.levelFor(combo);
+    pose.power=tier;
+    pose.blow=state==='anticipate'?ramp(u,.04,.20)*(1-ramp(u,.62,.89)):0;
+    if(pose.blow){
+      pose.yaw=mix(pose.yaw,heading.x*.95,pose.blow);
+      pose.bend-=heading.x*.10*pose.blow;
+    }
+    const frame=paintCharacter(time,pose);
+    const project=v=>point(p.x+v.x*r*.9585,p.y-v.y*r*.9585);
+    let mouth=p;
+    if(frame.anchors){
+      const {left,right,crest}=frame.anchors;
+      mouth=project(frame.anchors.mouth);
+      if(tier>=2)effects.mantle({left:project(left),right:project(right),crest:project(crest)},r,time);
+    }
     const extent=r*1.917*(frame.characterView||1.66);
     ctx.drawImage(frame,p.x-extent/2,p.y-extent/2,extent,extent);
+    if(state==='anticipate')effects.breath(mouth,current.pos,r,u,time,tier);
     if(state==='approach')effects.rememberPose(frame,p.x,p.y,extent,time);
     ctx.restore();
   }

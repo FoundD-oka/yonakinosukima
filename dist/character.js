@@ -15,6 +15,13 @@ function createCharacterPainter() {
   const ink=paint(0x183e46), froth=paint(0xebfff4), blush=paint(0xffbca2);
   const bubble=paint(0xa6f3d7), mouthPink=paint(0xf8a79f);
   const baseColor=new THREE.Color(0x249f9b),midColor=new THREE.Color(0x68dfbd),tipColor=new THREE.Color(0xbef3cb);
+  // The lower gel changes first; the mint crest remains a recognizable highlight.
+  const forms=[
+    [0x249f9b,0x68dfbd,0xbef3cb],[0xe38a56,0xa7e3ad,0xe6ffd0],
+    [0xe7543f,0xffb249,0xffeb9a],[0x5b44ab,0xf58c68,0x95ffed],
+    [0x344ca9,0xb977df,0xb7fff0],[0xc14f86,0xffbd45,0xfff6af]
+  ];
+  let currentForm=0;
   function gelColor(t){
     return t<.46?baseColor.clone().lerp(midColor,t/.46):midColor.clone().lerp(tipColor,(t-.46)/.54);
   }
@@ -100,6 +107,29 @@ function createCharacterPainter() {
     g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
     mesh(torso,g,material);flexible(g);
   }
+  // A branching conductor hugs each flank. Its vertices follow the same gel
+  // deformation as the cheeks, including while the character turns or lands.
+  const conductor=paint(0xc7ffff,.29);
+  conductor.emissive.setHex(0x275b77);
+  const markings=[];
+  function vein(side,points,width){
+    const pos=[],idx=[];
+    points.forEach(([az,y],i)=>{
+      const taper=i===0||i===points.length-1?.19:1;
+      for(const edge of [-1,1]){
+        const a=side*az+edge*width*taper,p=surfacePoint(a,y);
+        p[0]+=.021*Math.sin(a);p[2]+=.021*Math.cos(a);pos.push(...p);
+      }
+      if(i){const j=i*2;idx.push(j-2,j-1,j,j-1,j+1,j);}
+    });
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
+    const mark=mesh(torso,g,conductor);mark.visible=false;markings.push(mark);flexible(g);
+  }
+  for(const side of [-1,1]){
+    vein(side,[[.89,-.48],[1.04,-.25],[.78,-.27],[1.03,-.02],[.81,-.04],[1.02,.22]],.043);
+    vein(side,[[1.26,-.15],[1.16,-.11],[1.00,.0]],.027);
+  }
   const eyes=[], eyeY=-.105;
   for(const side of [-1,1]){
     const a=side*.318,[x,y,z]=surfacePoint(a,eyeY);
@@ -158,6 +188,20 @@ function createCharacterPainter() {
     }
     return shades.get(material);
   }
+  function setForm(level){
+    if(level===currentForm)return;
+    currentForm=level;
+    const [base,mid,tip]=forms[level];
+    baseColor.setHex(base);midColor.setHex(mid);tipColor.setHex(tip);
+    const colors=hull.geometry.attributes.color,heights=hull.geometry.attributes.gelHeight;
+    const bands=Array.from({length:65},(_,i)=>gelColor(i/64));
+    for(let i=0;i<colors.count;i++){
+      const c=bands[Math.round(64*heights.getX(i))];colors.setXYZ(i,c.r,c.g,c.b);
+    }
+    colors.needsUpdate=true;shades.delete(skin);
+    skin.emissive.setHex(level===5?0x35220b:level>=3?0x170d25:0x000000);
+    for(const mark of markings)mark.visible=level>=3;
+  }
   function triangle(a,b,c,points,colors){
     const ax=points[a],ay=points[a+1],bx=points[b],by=points[b+1],cx=points[c],cy=points[c+1];
     const area=(by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
@@ -186,6 +230,7 @@ function createCharacterPainter() {
   function softwareFrame(){
     body.updateMatrixWorld(true);depthBuffer.fill(-Infinity);pixels.data.fill(0);
     for(const mesh of meshes){
+      if(!mesh.visible)continue;
       const geo=mesh.geometry,pos=geo.attributes.position,norm=geo.attributes.normal,indices=geo.index.array;
       const colors=palette(mesh.material),heights=geo.attributes.gelHeight;
       let points=projected.get(mesh);
@@ -234,8 +279,19 @@ function createCharacterPainter() {
       pos.needsUpdate=true;norm.needsUpdate=true;
     }
   }
+  const flankL=surfacePoint(-1.36,.03),flankR=surfacePoint(1.36,.03);
+  function attachPoints(canvas,smear){
+    const anchors=canvas.anchors??={mouth:new THREE.Vector3(),crest:new THREE.Vector3(),
+      left:new THREE.Vector3(),right:new THREE.Vector3()};
+    lips.getWorldPosition(anchors.mouth);bead.getWorldPosition(anchors.crest);
+    for(const [anchor,p] of [[anchors.left,flankL],[anchors.right,flankR]]){
+      warpPoint(anchor,...p,heightAt(p[1]),smear);torso.localToWorld(anchor);
+    }
+    canvas.characterView=view;
+  }
   return function paintFrame(time,pose){
     const {yaw,pitch,roll,spin,axisX,axisY,axisZ,squash,tuck,reach,look,blink,breath,bend=0,smear=0,ground=0}=pose;
+    setForm(pose.power||0);
     spinAxis.set(axisX,axisY,axisZ).normalize();body.quaternion.setFromAxisAngle(spinAxis,spin);
     turn.rotation.set(pitch,yaw,roll,'ZXY');
     const h=Math.max(.46,1-squash+.115*reach-.055*tuck+.035*breath);
@@ -275,9 +331,10 @@ function createCharacterPainter() {
       eye.scale.y=Math.max(.09,(1-.91*blink)*(1-.50*squash+.12*reach));
     }
     warpPoint(lips.position,...surfacePoint(.044*look,-.236),heightAt(-.236),smear);
-    lips.scale.set(1+.85*squash,Math.max(.40,1-.74*squash+.57*reach),1);
-    if(renderer&&!renderer.getContext().isContextLost()){renderer.render(scene,camera);surface.characterView=view;return surface;}
-    if(time-lastFallback>=1/30-1e-6){softwareFrame();soft.characterView=view;lastFallback=time;}
+    const blow=pose.blow||0;
+    lips.scale.set(1+.85*squash+.71*blow,Math.max(.40,1-.74*squash+.57*reach)+1.45*blow,1);
+    if(renderer&&!renderer.getContext().isContextLost()){renderer.render(scene,camera);attachPoints(surface,smear);return surface;}
+    if(time-lastFallback>=1/30-1e-6){softwareFrame();attachPoints(soft,smear);lastFallback=time;}
     return soft;
   };
 }
