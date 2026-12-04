@@ -1,57 +1,78 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
-const vm=require('node:vm');
-
-function boardWithArt(){
-  const noop=()=>{},frames=[],nodes=new Map();
-  const ctx=new Proxy({drawImage(im,x,y){
-    const page=im.src?.match(/page-(\d+)/);
-    if(page)frames.push(Number(page[1])*12+Math.round(x/1080)+3*Math.round(y/372));
-  }},{get:(o,k)=>o[k]??noop});
-  function node(id){
-    if(nodes.has(id))return nodes.get(id);
-    const listeners=new Map();
-    const e={addEventListener:(key,fn)=>listeners.set(key,fn),fire:(key,ev={})=>listeners.get(key)?.({preventDefault:noop,...ev}),
-      getBoundingClientRect:()=>({left:0,top:0,width:959,height:331}),setPointerCapture:noop,hasPointerCapture:()=>true,
-      releasePointerCapture:noop,focus:noop,getContext:()=>ctx,pause:noop,setAttribute:noop};
-    nodes.set(id,e);return e;
-  }
-  let raf,clock=0;
-  class ImageStub{
-    set src(value){this.url=value;queueMicrotask(()=>this.onload())}
-    get src(){return this.url}
-  }
-  const env={document:{querySelector:node,addEventListener:noop},window:{devicePixelRatio:1},Image:ImageStub,
-    ResizeObserver:class{observe(){}},requestAnimationFrame:cb=>raf=cb,performance:{now:()=>clock}};
-  const src=fs.readFileSync(path.join(__dirname,'../dist/ink/play.js'),'utf8');
-  vm.runInNewContext(src,env);
-  const board=node('#playfield');
-  return {frames,enter:()=>board.fire('keydown',{key:'Enter'}),restart:()=>node('#restart').fire('click'),
-    hint:()=>node('#hint').textContent,
-    tick:async()=>{
-      await new Promise(setImmediate);
-      clock+=1000/48;raf(clock);
-    },
-    draw:(a,b)=>{
-      for(const [type,p] of [['pointerdown',a],['pointermove',[(a[0]+b[0])/2,(a[1]+b[1])/2]],['pointerup',b]]){
-        board.fire(type,{isPrimary:true,button:0,pointerId:2,clientX:p[0],clientY:p[1]});
-      }
-    }
-  };
+const {World,path,intersect}=require('../dist/ink/world.js');
+const dt=1/120;
+const pt=(x,y)=>({x,y});
+function tick(w,n=1){for(let i=0;i<n;i++)w.step(dt)}
+function until(w,fn){for(let i=0;i<7200&&!fn();i++)tick(w);assert.ok(fn(),'stalled in '+w.state)}
+function entry(w,x=150){assert.ok(w.drawLine([pt(x,280),pt(x+135,280)]));until(w,()=>w.state==='inside')}
+function pair(w,x=150){
+  const before=w.passages;entry(w,x);w.drawLine([pt(700,180),pt(700,80)]);
+  until(w,()=>w.passages===before+1);until(w,()=>w.state==='idle');
 }
-test('guided play rejects a misplaced line then accepts the original lower-left portal',async()=>{
-  const g=boardWithArt();for(let i=0;i<35;i++)await g.tick();
-  g.draw([150,59],[270,53]);await g.tick();assert.match(g.hint(),/点線に沿って/);assert.equal(g.frames.at(-1),12);
-  g.draw([90,298],[350,298]);for(let i=0;i<68;i++)await g.tick();assert.equal(g.frames.at(-1),35);
+test('a freely drawn entrance waits indefinitely for a second stroke and accepts pre-drawn exits',()=>{
+  const w=new World(900,460);assert.equal(w.drawLine([pt(22,22),pt(25,23)]),false);
+  entry(w);tick(w,850);assert.equal(w.state,'inside');assert.equal(w.view().visible,false);
+  w.drawLine([pt(310,270),pt(490,300)]);assert.equal(w.state,'peek');assert.equal(w.view().clip.role,'exit');
+  until(w,()=>w.passages===1);until(w,()=>w.state==='idle');assert.deepEqual(pt(w.actor.x,w.actor.y),w.home);
+  for(let i=0;i<20;i++)w.drawLine([pt(100+(i%2)*550,180),pt(220+(i%2)*550,265)]);
+  until(w,()=>w.passages===11);assert.equal(w.pairs.length,0);assert.equal(w.nextExit,null);
 });
-test('queued gestures carry the original 241 exposures to the smoke, then start a fresh game',async()=>{
-  const g=boardWithArt();for(let i=0;i<30;i++)await g.tick();
-  for(let n=0;n<8;n++)g.enter();
-  for(let i=0;i<535;i++)await g.tick();
-  assert.equal(g.frames.at(-1),240);
-  assert.deepEqual([...new Set(g.frames)],Array.from({length:241},(_,i)=>i));
-  g.enter();for(let i=0;i<60;i++)await g.tick();assert.equal(g.frames.at(-1),35);
-  g.restart();await g.tick();assert.equal(g.frames.at(-1),0);
+test('flight is solved from distance using gravity; short apertures compress the emerging body',()=>{
+  function launch(x){
+    const w=new World(900,460);w.drawLine([pt(x-28,230),pt(x+28,230)]);until(w,()=>w.state==='jump');
+    const firstVy=w.actor.vy,g=w.arc.gravity;tick(w,3);assert.ok(Math.abs(w.actor.vy-firstVy-3*dt*g)<1e-7);
+    return w;
+  }
+  const near=launch(450),far=launch(42);assert.notEqual(near.lastEntryStyle,far.lastEntryStyle);
+  assert.ok(far.arc.duration>near.arc.duration);
+  for(const [w,len] of [[near,19],[far,231]]){
+    until(w,()=>w.state==='inside');w.drawLine([pt(130,110),pt(130+len,110)]);tick(w,12);
+  }assert.ok(near.view().sx<far.view().sx*.55);
+});
+test('identical geometry in reverse gives opposite exit velocity; curved strokes retain their ink path',()=>{
+  const curve=[pt(110,95),pt(166,160),pt(224,75),pt(290,105)];
+  const launches=[];
+  for(const pts of [curve,[...curve].reverse()]){
+    const w=new World(900,460);entry(w);w.drawLine(pts);assert.ok(w.focus.points.length>24);
+    until(w,()=>w.passages===1);launches.push(w.lastExitVelocity);
+  }
+  const [a,b]=launches;assert.ok(a.x*b.x+a.y*b.y < -.97*Math.hypot(a.x,a.y)*Math.hypot(b.x,b.y));
+});
+test('a stroke crossing the airborne trajectory catches the body without restarting its jump',()=>{
+  const w=new World(900,460);entry(w);w.drawLine([pt(600,300),pt(600,180)]);until(w,()=>w.state==='out'&&w.age>.115);
+  const x=w.actor.x+w.actor.vx*.063, y=w.actor.y+w.actor.vy*.063;
+  w.drawLine([pt(x,y-75),pt(x,y+75)]);assert.equal(w.state,'catch');
+  until(w,()=>w.state==='dive');assert.equal(w.lastEntryStyle,'intercept');until(w,()=>w.state==='inside');
+});
+test('the same real shot lights a crossing stroke, misses an offset stroke and erupts only after a relay',()=>{
+  for(const catchIt of [false,true]){
+    const w=new World(900,460);
+    for(let i=0;i<4;i++){pair(w,90+i*7);assert.equal(w.fireHits,0)}
+    w.drawLine([pt(290,220),pt(290,340)]);until(w,()=>w.state==='inside');
+    assert.equal(w.fireHits,1);assert.equal(w.focus.pending.length,1);assert.equal(w.relays,0);
+    w.drawLine([pt(705,300),pt(705,200)]);tick(w);assert.equal(w.orbs.length,1);assert.ok(w.orbs[0].vx<0);
+    const y=catchIt?215:40;w.drawLine([pt(550,y),pt(550,y+71)]);tick(w,26);
+    assert.equal(w.fireHits,catchIt?2:1);assert.equal(w.relays,catchIt?1:0);
+    assert.equal(w.marks.some(m=>m.kind==='eruption'),catchIt);
+  }
+});
+test('five idle seconds drain heat and pending fire while preserving the exit; resize leaves the trip playable',()=>{
+  const w=new World(900,460);for(let i=0;i<4;i++)pair(w);
+  w.drawLine([pt(240,220),pt(240,350)]);until(w,()=>w.state==='inside');
+  assert.ok(w.focus.pending.length);w.elapsedAway(5.01);assert.equal(w.focus.heat,0);assert.equal(w.focus.pending.length,0);
+  w.resize(380,640);w.drawLine([pt(80,240),pt(220,250)]);until(w,()=>w.state==='idle');assert.equal(w.combo,1);
+  tick(w,606);assert.equal(w.combo,0);assert.equal(w.orbs.length,0);
+});
+test('collision checks cover finite segments, including high-speed traversal between ticks',()=>{
+  const p=path([pt(10,20),pt(22,70),pt(45,95)]);
+  assert.ok(intersect(pt(-100,49),pt(300,49),p.points));assert.equal(intersect(pt(-100,18),pt(300,18),p.points),null);
+});
+test('a charged distant straight slit produces a fast dash while a close slit still gets the short approach',()=>{
+  for(const [x,style] of [[42,'shadowDash'],[460,'tuck']]){
+    const w=new World(900,460);for(let i=0;i<4;i++)pair(w);
+    w.drawLine([pt(x-20,228),pt(x+20,228)]);until(w,()=>w.state==='jump');
+    assert.equal(w.lastEntryStyle,style);
+    if(style==='shadowDash')assert.ok(w.arc.duration<.30);
+  }
 });
