@@ -23,7 +23,7 @@ class EmbeddedOnly(HTMLParser):
         if any(key in ("src", "href") for key, value in attrs):
             raise ValueError(f"Unbundled resource on <{tag}>")
 EmbeddedOnly().feed(page)
-destination = root / "FireSlime.html"
+destination = root / "Yonaki.html"
 temporary = destination.with_suffix(".tmp")
 temporary.write_text(page)
 temporary.replace(destination)

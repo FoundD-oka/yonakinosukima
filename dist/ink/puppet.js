@@ -1,167 +1,270 @@
-// Vector rendering of the ember slime, used when a WebGL context is unavailable.
-// All points, including the emission point, are in units of the resting radius.
+// Hand-drawn fallback for Yonaki. All dimensions are relative to the character's
+// resting radius; the game applies its flight, portal clipping and ground squash.
 (() => {
   'use strict';
-  const tau=Math.PI*2;
-  const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
-  const value=(pose,key)=>Number.isFinite(pose[key])?pose[key]:0;
+  const pi = Math.PI;
+  const clamp = (n,lo=0,hi=1)=>Math.max(lo,Math.min(hi,n));
+  const get = (p,name)=>Number.isFinite(p[name]) ? p[name] : 0;
 
-  function poseOf(p) {
-    const time=value(p,'phase'),turn=clamp(value(p,'turn'),-1,1),back=clamp(value(p,'back'));
-    const crouch=clamp(value(p,'crouch')),breath=clamp(value(p,'blow'));
-    const charge=clamp(value(p,'charge')),heat=clamp(value(p,'heat'));
-    const yaw=turn*1.03+(turn<0?-1:1)*back*(Math.PI-Math.abs(turn)*1.03);
-    const sx=1+crouch*.09+breath*.06,sy=1-crouch*.17+value(p,'reach')*.035;
-    const bend=-clamp((p.localVx??value(p,'vx'))*.055,-.54,.54);
-    return {time,turn,yaw,crouch,breath,charge,heat,sx,sy,
-      floorShift:.92*(1-sy),bend,
-      hot:clamp(heat*.69+charge*.31),
-      wick:bend+.056*Math.sin(time*4.5)+.027*Math.sin(time*8.3+.6),
-      lift:clamp((p.localVy??value(p,'vy'))*.035,-.28,.25),
-      blink:clamp(value(p,'blink')),grin:clamp(value(p,'grin')),
-      lookX:clamp(value(p,'lookX'),-1,1),lookY:clamp(value(p,'lookY'),-1,1)};
+  function pose(p) {
+    const time=get(p,'phase'), turn=clamp(get(p,'turn'),-1,1), back=clamp(get(p,'back'));
+    const yaw=(1-back)*turn*1.02+(turn<0?-pi:pi)*back;
+    const crouch=clamp(get(p,'crouch')), reach=clamp(get(p,'reach')), blow=clamp(get(p,'blow'));
+    const sx=1+.12*crouch+.035*blow, sy=1-.14*crouch+.009*Math.sin(3.2*time);
+    return {time,yaw,side:Math.sin(yaw),front:Math.cos(yaw),sx,sy,crouch,reach,blow,
+      floor:.91*(1-sy), blink:clamp(get(p,'blink')),grin:clamp(get(p,'grin')),
+      effort:clamp(get(p,'effort')),hot:clamp(get(p,'heat')*.76+get(p,'charge')*.24),
+      aimX:clamp(get(p,'lookX'),-1,1),aimY:clamp(get(p,'lookY'),-1,1),
+      drift:clamp(get(p,'localVx')*.037,-.48,.48), lift:clamp(get(p,'localVy')*.027,-.28,.28)};
   }
-  function oval(c,x,y,rx,ry,tilt,paint) {
-    c.beginPath();c.ellipse(x,y,Math.max(.001,rx),Math.max(.001,ry),tilt,0,tau);
-    c.fillStyle=paint;c.fill();
-  }
-  function linear(c,x1,y1,x2,y2,stops) {
-    const g=c.createLinearGradient(x1,y1,x2,y2);
-    for(const [at,color] of stops)g.addColorStop(at,color);
+  function gradient(c,x,y,x2,y2,stops){
+    const g=c.createLinearGradient(x,y,x2,y2);
+    for(const [t,col] of stops)g.addColorStop(t,col);
     return g;
   }
-  function radial(c,x1,y1,inner,x2,y2,outer,stops) {
-    const g=c.createRadialGradient(x1,y1,inner,x2,y2,outer);
-    for(const [at,color] of stops)g.addColorStop(at,color);
+  function soft(c,x,y,rad,stops){
+    const g=c.createRadialGradient(x,y,0,x,y,rad);
+    for(const [t,col] of stops)g.addColorStop(t,col);
     return g;
   }
+  function oval(c,x,y,rx,ry,a,paint){
+    c.beginPath();c.ellipse(x,y,rx,ry,a,0,pi*2);c.fillStyle=paint;c.fill();
+  }
+  function fill(c,paint,edge=null,width=.016){
+    c.closePath();c.fillStyle=paint;c.fill();if(edge)stroke(c,edge,width);
+  }
+  function stroke(c,paint,width){c.strokeStyle=paint;c.lineWidth=width;c.stroke()}
+  const outline='#282238', gold='#e7b368';
 
-  function flame(c,r) {
-    const b=r.wick, h=-1.18-r.lift*.48-r.hot*.18-.022*Math.sin(r.time*6.7);
-    const tx=b*(1+.22*r.hot)+.08, base=-.47;
-    const glow=radial(c,b*.37,-.76,0,b*.28,-.78,.48+r.hot*.14,
-      [[0,'rgba(255,197,93,.42)'],[.46,'rgba(255,157,61,.16)'],[1,'rgba(255,115,56,0)']]);
-    oval(c,b*.28,-.76,.54+r.hot*.12,.54+r.hot*.12,0,glow);
-    c.beginPath();c.moveTo(-.25,base+.04);
-    c.bezierCurveTo(-.43,-.80,-.07+b*.17,-.88,tx,h);
-    c.bezierCurveTo(tx+.025,h+.21,.24+b*.8,-.94,.18+b*.44,-.78);
-    c.bezierCurveTo(.29+b*.36,-.81,.28+b*.37,-.91,.31+b*.47,-.94);
-    c.bezierCurveTo(.40+b*.15,-.73,.30,-.53,.16,base+.02);
-    c.closePath();c.fillStyle=linear(c,0,h,0,base+.04,
-      [[0,'#e95d36'],[.25,'#ff882b'],[.58,'#ffb934'],[1,'#ffe68b']]);c.fill();
-    c.beginPath();c.moveTo(-.17,base);
-    c.bezierCurveTo(-.23,-.70,-.035+b*.40,-.77,tx*.72,h+.145);
-    c.bezierCurveTo(tx*.69+.045,h+.24,.17+b*.29,-.77,.098+b*.23,-.71);
-    c.bezierCurveTo(.17+b*.16,-.72,.19+b*.12,-.77,.22+b*.20,-.80);
-    c.quadraticCurveTo(.26,-.56,.115,base);c.closePath();c.fillStyle='#ffdf69';c.fill();
-    c.beginPath();c.moveTo(-.085,base);
-    c.quadraticCurveTo(-.17,-.65,.025+b*.32,-.835+r.lift*.07);
-    c.quadraticCurveTo(.038+b*.28,-.74,.09,-.68);c.quadraticCurveTo(.15,-.60,.09,base);
-    c.closePath();c.fillStyle='#fff4ae';c.fill();
+  function tail(c,r){
+    // Viewed from the front, the tail peeks from behind the right sleeve.
+    const x=r.front*.28-r.side*.53;
+    const dx=r.front*.83-r.side*.60-r.drift*.34;
+    const sway=.054*Math.sin(r.time*3.2-.8)-.26*r.lift-.065*r.reach;
+    c.save();c.translate(x,.52);c.scale(dx<0?-1:1,1);
+    const length=.56+.42*Math.abs(dx);
+    c.scale(length,1);
+    c.beginPath();c.moveTo(-.05,.046);
+    c.bezierCurveTo(.32,.37,.79,.38,.90,.035+sway);
+    c.bezierCurveTo(.94,-.098+sway,.91,-.232+sway,.967,-.328+sway);
+    c.bezierCurveTo(.82,-.261+sway,.824,-.075+sway,.766,-.019+sway);
+    c.bezierCurveTo(.777,-.146+sway,.721,-.232+sway,.752,-.342+sway);
+    c.bezierCurveTo(.612,-.184+sway,.70,-.058+sway,.624,.047+sway);
+    c.bezierCurveTo(.46,.214,.206,.137,.032,-.085);
+    fill(c,gradient(c,0,0,.91,.05,[[0,'#2b233f'],[.66,'#514061'],[1,'#8b6989']]),outline,.014);
+    c.beginPath();c.moveTo(.15,.126);c.bezierCurveTo(.39,.285,.69,.236,.787,.038+sway);
+    stroke(c,'rgba(188,145,178,.49)',.012);c.restore();
+  }
+  function feet(c,r){
+    for(const side of [-1,1]){
+      const x=.255*side*r.front+.052*r.side, forward=side*(r.side<0?-1:1);
+      const h=r.reach*forward*.102;
+      c.save();c.translate(x,.72);c.rotate(-.26*side-.44*h+.075*r.crouch*side);
+      c.beginPath();c.moveTo(-.103,-.096);c.bezierCurveTo(-.155,-.028,-.143,.168-h,-.102,.179-h);
+      c.bezierCurveTo(-.036,.225-h,.12,.208-h,.158,.152-h);
+      c.bezierCurveTo(.175,.098-h,.109,-.012,.094,-.071);
+      fill(c,gradient(c,-.11,-.07,.13,.19,[[0,'#5d516e'],[.34,'#40394d'],[.78,'#272334'],[1,'#211d2e']]),outline,.014);
+      c.restore();
+    }
+  }
+  function body(c,r){
+    c.beginPath();c.moveTo(-.33,.18);
+    c.bezierCurveTo(-.306,.29,-.40,.52,-.456,.658);
+    c.bezierCurveTo(-.295,.74,-.245,.711,-.144,.742);
+    c.quadraticCurveTo(-.043,.791,.042,.733);c.bezierCurveTo(.19,.771,.31,.717,.445,.66);
+    c.bezierCurveTo(.375,.46,.342,.282,.299,.181);
+    fill(c,gradient(c,-.39,.17,.4,.76,[[0,'#816a95'],[.26,'#645178'],[.65,'#493953'],[1,'#342d44']]),outline);
+    c.beginPath();c.moveTo(-.19,.37);c.quadraticCurveTo(-.20,.59,-.286,.687);
+    stroke(c,'rgba(194,163,185,.30)',.014);
+    c.beginPath();c.moveTo(.195,.398);c.quadraticCurveTo(.197,.57,.28,.69);
+    stroke(c,'rgba(30,22,42,.31)',.017);
+  }
+  function sleeve(c,r,side,near){
+    const armSide=r.front*side+.17*r.side, sign=armSide<0?-1:1;
+    const x=armSide*.408, extent=.80+.20*Math.abs(armSide);
+    c.save();c.translate(x,.304-.035*r.crouch);
+    c.scale(sign*extent,1);
+    const raise=(near?.72:-.29)*r.reach+.12*r.grin+.30*r.blow;
+    c.rotate(.23-raise+.045*Math.sin(2.95*r.time+side*1.2)+r.crouch*.23);
+    // The palm extends through the opening. Three little tips read as one mitten.
+    c.beginPath();c.moveTo(.334,-.090);c.quadraticCurveTo(.436,-.122,.466,-.163);
+    c.bezierCurveTo(.50,-.181,.526,-.151,.491,-.098);
+    c.quadraticCurveTo(.56,-.145,.571,-.107);c.quadraticCurveTo(.564,-.08,.524,-.053);
+    c.quadraticCurveTo(.591,-.069,.586,-.033);c.quadraticCurveTo(.581,.01,.503,.053);
+    c.quadraticCurveTo(.413,.109,.322,.088);
+    fill(c,gradient(c,.39,-.14,.57,.105,[[0,'#6e5b77'],[.43,'#453850'],[1,'#292435']]),outline);
+    c.beginPath();c.moveTo(-.092,-.095);c.bezierCurveTo(.054,-.174,.20,-.167,.387,-.225);
+    c.bezierCurveTo(.436,-.149,.45,.009,.406,.19);
+    c.bezierCurveTo(.25,.16,.071,.128,-.06,.10);c.quadraticCurveTo(-.158,.04,-.092,-.095);
+    fill(c,gradient(c,0,-.16,.18,.23,[[0,'#9481a2'],[.28,'#715f87'],[.57,'#574769'],[.77,'#42364f'],[1,'#30283e']]),outline);
+    c.beginPath();c.moveTo(.38,-.213);c.bezierCurveTo(.322,-.156,.339,.138,.408,.184);
+    c.bezierCurveTo(.469,.072,.464,-.142,.38,-.213);
+    fill(c,gradient(c,.32,-.16,.47,.12,[[0,'#4a2944'],[.45,'#743c56'],[1,'#ab6376']]),'#49334c',.012);
+    // The forward edge of the palm crosses the cuff.
+    c.beginPath();c.moveTo(.371,-.085);c.quadraticCurveTo(.422,-.111,.482,-.122);
+    c.quadraticCurveTo(.479,-.039,.536,-.039);c.bezierCurveTo(.499,.032,.436,.058,.38,.069);
+    fill(c,gradient(c,.39,-.11,.46,.05,[[0,'#685671'],[1,'#373141']]));
+    c.beginPath();c.moveTo(.328,-.183);c.bezierCurveTo(.291,-.074,.33,.112,.355,.157);
+    stroke(c,'#b28b92',.013);c.restore();
   }
 
-  function silhouette(c,r) {
-    const swell=.024*Math.sin(r.time*3.8),left=r.bend*.10,right=r.bend*.045;
-    c.beginPath();c.moveTo(-.08+left,-.60);
-    c.bezierCurveTo(.14+left,-.66,.37+right,-.51,.54+right,-.35);
-    c.bezierCurveTo(.74,-.16,.95+swell,.11,.943,.42);
-    c.bezierCurveTo(.939,.75,.72,.875,.43,.906);
-    c.bezierCurveTo(.16,.936,-.21,.932,-.45,.908);
-    c.bezierCurveTo(-.75,.885,-.94,.74,-.951,.47);
-    c.bezierCurveTo(-.973-swell,.18,-.83,-.045,-.64,-.23);
-    c.bezierCurveTo(-.48,-.39,-.32,-.51,-.08+left,-.60);c.closePath();
+  function hoodPath(c,r){
+    const hw=.70-.048*Math.abs(r.side);
+    c.beginPath();c.moveTo(-hw,-.036);
+    c.bezierCurveTo(-hw-.006,-.370,-.506,-.676,-.188,-.706);
+    c.bezierCurveTo(.111,-.76,.521,-.641,hw-.029,-.323);
+    c.bezierCurveTo(hw+.082,-.116,hw+.018,.157,.549,.281);
+    c.bezierCurveTo(.263,.48,-.16,.451,-.434,.343);
+    c.bezierCurveTo(-.617,.277,-hw,.159,-hw,-.036);c.closePath();
   }
-  function gel(c,r) {
-    silhouette(c,r);
-    const shell=radial(c,-.28,-.22,.02,-.04,.09,1.13,
-      [[0,'#ffd39a'],[.30,'#ffae69'],[.60,'#fc864d'],[.80,'#ed6443'],[.95,'#b9493a'],[1,'#983e38']]);
-    c.fillStyle=shell;c.fill();
+  function bonnet(c,r){
+    const hw=.70-.048*Math.abs(r.side);
+    const capX=.86*r.front-.33*r.side-.13*r.drift;
+    const tipY=-.74+.033*Math.sin(r.time*3.4-.74)+.19*r.lift+.040*r.crouch;
+    const pull=capX<0?-1:1;
+    c.save();c.scale(pull,1);
+    const end=Math.abs(capX),spread=.60+.38*end;
+    c.beginPath();c.moveTo(-.41,-.468);c.bezierCurveTo(-.297,-.74,.088*spread,-.829,.289*spread,-.856);
+    c.bezierCurveTo(.567*spread,-.892,end-.068,-1.02,end+.056,tipY-.058);
+    c.quadraticCurveTo(end+.091,tipY+.016,end+.04,tipY+.045);
+    c.bezierCurveTo(end-.035,tipY+.003,end-.108,-.839,.408*spread,-.628);
+    c.bezierCurveTo(.364*spread,-.522,.033,-.299,-.41,-.468);
+    fill(c,gradient(c,-.16,-.91,.43,-.46,[[0,'#9f8aaa'],[.27,'#806a94'],[.60,'#66517c'],[1,'#41324e']]),outline,.015);
+    c.beginPath();c.moveTo(.224*spread,-.77);c.bezierCurveTo(.42*spread,-.823,.555*spread,-.854,end-.06,tipY-.092);
+    stroke(c,'rgba(211,179,199,.42)',.013);
+    const bx=end+.053,by=tipY+.086;
+    c.beginPath();c.moveTo(bx-.012,tipY+.012);c.lineTo(bx,by-.025);stroke(c,'#6c493c',.018);
+    oval(c,bx,by,.064,.062,.15,gradient(c,bx-.05,by-.04,bx+.045,by+.052,[[0,'#fff1b3'],[.43,'#edc277'],[.75,'#b4814b'],[1,'#805739']]));
+    c.beginPath();c.moveTo(bx-.043,by+.012);c.quadraticCurveTo(bx,by+.035,bx+.049,by+.006);
+    stroke(c,'#8d613d',.009);oval(c,bx+.012,by+.031,.009,.013,0,'#70503d');c.restore();
+
+    hoodPath(c,r);
+    fill(c,gradient(c,-.55,-.59,.54,.36,[[0,'#a08baa'],[.16,'#837098'],[.39,'#685582'],[.63,'#51425f'],[.88,'#43344f'],[1,'#332b42']]),outline,.018);
+    c.save();hoodPath(c,r);c.clip();
+    const seamX=(1-Math.abs(r.front))*.45*(-r.side);
+    if(r.front<.78){
+      c.beginPath();c.moveTo(seamX-.04,-.706);c.bezierCurveTo(seamX-.18,-.42,seamX+.158,.19,seamX+.056,.40);
+      stroke(c,'rgba(46,34,54,.55)',.019);
+      c.save();c.setLineDash([.029,.033]);stroke(c,'rgba(195,157,178,.63)',.009);c.restore();
+    }
+    c.beginPath();c.moveTo(-hw+.036,-.15);c.bezierCurveTo(-.618,-.42,-.438,-.589,-.24,-.633);
+    stroke(c,'rgba(208,179,203,.34)',.017);c.restore();
+  }
+
+  // Project the mask as a curved patch. Both the drawn mouth and the shot use
+  // this basis so even the extreme, compressed profile emits on its visible lip.
+  function faceBasis(r){
+    const width=Math.max(.016,.97*r.front+.085);
+    return {x:.52*r.side,y:-.031+.024*r.aimY+.015*r.crouch,width};
+  }
+  function mouthOnMask(r){return {x:.018+.026*r.aimX,y:.144+.015*r.crouch-.015*r.blow}}
+  function mouth(p={}){
+    const r=pose(p),f=faceBasis(r),m=mouthOnMask(r);
+    return {x:(f.x+f.width*m.x)*r.sx,y:(f.y+m.y)*r.sy+r.floor};
+  }
+
+  function eye(c,r,s){
+    const x=s*.233+.014*r.aimX, y=-.192+s*.015+.011*r.aimY;
+    const apex=(s<0?.095:.114)+r.effort*.012;
+    const h=Math.max(.055,1-.96*r.blink-.11*r.crouch);
+    c.save();c.translate(x,y);c.rotate(s*(-.225-.13*r.effort)+.028);c.scale(1,h);
+    c.beginPath();c.moveTo(-.159,-.025);
+    c.bezierCurveTo(-.10,-apex*.95,.013,-apex*1.10,.119,-.069);
+    c.quadraticCurveTo(.149,-.060,.157,-.069);
+    c.bezierCurveTo(.135,.007,.069,.096,-.014,.107);
+    c.bezierCurveTo(-.096,.106,-.151,.065,-.159,-.025);
+    fill(c,gradient(c,-.05,-apex,.05,.113,[[0,'#fff3a9'],[.32,r.hot>.5?'#ffd86c':'#ffda77'],[.76,'#ed9b46'],[1,'#d87936']]));
     c.save();c.clip();
-    // The rounded flame seen through the gel drifts independently of the shell.
-    const coreX=.055*Math.sin(r.time*2.1)-.085*Math.sin(r.yaw),coreY=.56+.026*Math.cos(r.time*2.7);
-    c.save();c.translate(coreX,coreY);c.scale(1.02,.73);
-    const glow=radial(c,0,0,.03,0,-.04,.88,[[0,'#ffe69c'],[.38,'rgba(255,203,75,.96)'],
-      [.69,'rgba(255,185,63,.52)'],[1,'rgba(255,154,53,0)']]);
-    oval(c,0,0,.91,.91,0,glow);
-    c.beginPath();c.moveTo(-.37,.34);
-    c.bezierCurveTo(-.54,.05,-.21,-.16,-.18,-.44);
-    c.quadraticCurveTo(-.035,-.32,-.10,-.13);c.quadraticCurveTo(.12,-.25,.14,-.53);
-    c.bezierCurveTo(.41,-.25,.47,.04,.29,.29);c.quadraticCurveTo(.02,.47,-.37,.34);c.closePath();
-    c.fillStyle=linear(c,0,-.54,0,.38,[[0,'rgba(255,246,163,.37)'],[.60,'rgba(255,240,145,.78)'],[1,'rgba(255,232,140,.18)']]);c.fill();
-    c.restore();
-    // Refraction gathers at the lower edge; the pupil and mouth are inked afterwards.
-    c.beginPath();c.moveTo(-.94,.51);c.bezierCurveTo(-.72,.92,.24,.94,.90,.53);
-    c.bezierCurveTo(.66,1.17,-.69,1.17,-.94,.51);c.closePath();
-    c.fillStyle=linear(c,0,.52,0,.94,[[0,'rgba(255,204,111,.04)'],[.68,'rgba(255,196,102,.67)'],[1,'rgba(245,116,66,.06)']]);c.fill();
-    const spec=linear(c,-.57,-.34,-.43,-.09,[[0,'#fff5d0'],[.42,'#ffedc2'],[1,'rgba(255,230,183,.36)']]);
-    c.beginPath();c.moveTo(-.67,-.028);
-    c.bezierCurveTo(-.69,-.125,-.55,-.275,-.40,-.334);
-    c.bezierCurveTo(-.29,-.377,-.255,-.345,-.281,-.287);
-    c.bezierCurveTo(-.293,-.233,-.427,-.170,-.514,-.084);
-    c.bezierCurveTo(-.585,-.008,-.645,.029,-.67,-.028);c.closePath();c.fillStyle=spec;c.fill();
-    oval(c,-.733,.066,.036,.065,.42,'rgba(255,242,197,.76)');
-    c.beginPath();c.moveTo(.558,-.262);c.bezierCurveTo(.752,-.084,.896,.121,.89,.34);
-    c.strokeStyle='rgba(255,221,159,.46)';c.lineWidth=.021;c.stroke();
-    const pores=[[-.70,.48,.036],[.60,.58,.047],[-.56,.60,.019],[.70,.38,.018],[.36,.70,.021]];
-    for(const [x,y,z] of pores){
-      const px=x+.063*Math.sin(r.yaw)*Math.abs(x),py=y+.012*Math.sin(r.time*2.8+x*9);
-      oval(c,px,py,z,z*1.12,0,'rgba(242,141,63,.28)');
-      oval(c,px-z*.28,py-z*.37,z*.42,z*.28,-.33,'rgba(255,245,173,.82)');
+    const px=.012*r.aimX+.012,py=.009*r.aimY;
+    c.beginPath();c.moveTo(px,py-.079);c.bezierCurveTo(px+.045,py-.04,px+.043,py+.045,px-.002,py+.082);
+    c.bezierCurveTo(px-.041,py+.037,px-.035,py-.039,px,py-.079);fill(c,'#382735');
+    oval(c,px-.016,py-.044,.018,.018,0,'#fff8dc');c.restore();
+    c.beginPath();c.moveTo(-.158,-.026);c.quadraticCurveTo(-.072,-apex*1.24,.119,-.069);
+    stroke(c,'#332436',.019);c.restore();
+  }
+  function mask(c,r){
+    if(r.front<=-.06)return;
+    const f=faceBasis(r);
+    c.save();hoodPath(c,r);c.clip();c.translate(f.x,f.y);c.scale(f.width,1);
+    c.beginPath();c.moveTo(-.559,-.124);
+    c.bezierCurveTo(-.55,-.294,-.379,-.459,-.203,-.441);
+    c.bezierCurveTo(-.080,-.431,-.032,-.371,.025,-.374);
+    c.bezierCurveTo(.147,-.393,.255,-.471,.378,-.401);
+    c.bezierCurveTo(.496,-.341,.578,-.167,.557,-.012);
+    c.bezierCurveTo(.545,.160,.316,.30,.037,.309);
+    c.bezierCurveTo(-.229,.32,-.524,.218,-.559,.034);
+    c.quadraticCurveTo(-.573,-.054,-.559,-.124);
+    fill(c,gradient(c,-.42,-.40,.37,.32,[[0,'#393143'],[.30,'#211c31'],[.63,'#282033'],[.88,'#403047'],[1,'#473247']]),'#4f3c5a',.040);
+    // The hand-rolled lower lip catches the soft light where the hood turns in.
+    c.beginPath();c.moveTo(-.553,-.022);c.bezierCurveTo(-.495,.222,-.251,.326,.039,.32);
+    c.bezierCurveTo(.287,.321,.505,.203,.553,.062);stroke(c,'rgba(185,148,172,.70)',.016);
+    for(const s of [-1,1]){
+      const glow=soft(c,s*.23,-.165,.218,[[0,'rgba(255,166,70,.15)'],[1,'rgba(255,166,70,0)']]);
+      oval(c,s*.23,-.165,.218,.17,0,glow);eye(c,r,s);
+    }
+    const m=mouthOnMask(r);c.translate(m.x,m.y);
+    if(r.blow>.46){
+      oval(c,0,0,.084+.026*r.blow,.063+.022*r.blow,0,'#a26b79');
+      oval(c,.008,-.008,.068+.021*r.blow,.042+.024*r.blow,-.09,'#1c1828');
+      c.beginPath();c.moveTo(-.054,.028);c.quadraticCurveTo(-.023,.046,.018,.043);
+      stroke(c,'#ce8993',.011);
+    }else{
+      const w=.177+.069*r.grin,deep=.062+.054*r.grin;
+      c.beginPath();c.moveTo(-w,-.041);c.bezierCurveTo(-w*.35,.005,w*.37,.013,w,-.086);
+      c.bezierCurveTo(w*.70,.054,-w*.18,deep+.025,-w,-.041);
+      fill(c,'#fbe8b9');
+      c.beginPath();c.moveTo(w*.15,.029);c.lineTo(w*.20,.112);c.lineTo(w*.45,.013);
+      fill(c,'#fff1cf');
+      c.beginPath();c.moveTo(w-.02,-.071);c.quadraticCurveTo(w+.036,-.121,w+.058,-.074);
+      stroke(c,'#a66c85',.013);
     }
     c.restore();
-    silhouette(c,r);c.lineWidth=.012;c.strokeStyle='rgba(147,67,51,.80)';c.stroke();
+  }
+  function scarf(c,r){
+    const sway=.067*Math.sin(r.time*3.0-.25)-.19*r.drift, side=r.front>=0?-1:1;
+    c.save();c.scale(side,1);
+    c.beginPath();c.moveTo(.165,.319);c.quadraticCurveTo(.373,.355,.507,.442+sway*.3);
+    c.bezierCurveTo(.535,.516+sway,.612,.535+sway,.687,.53+sway);
+    c.quadraticCurveTo(.618,.617+sway,.507,.596+sway);
+    c.quadraticCurveTo(.489,.651+sway,.455,.657+sway);
+    c.bezierCurveTo(.473,.508+sway,.288,.47,.165,.371);
+    fill(c,gradient(c,.30,.35,.6,.65+sway,[[0,'#7a314d'],[.49,'#a64660'],[1,'#73364e']]),'#533248',.013);c.restore();
+    c.beginPath();c.moveTo(-.397,.286);c.bezierCurveTo(-.172,.374,.183,.389,.398,.283);
+    c.quadraticCurveTo(.402,.356,.32,.404);c.quadraticCurveTo(.173,.48,.043,.481);
+    c.bezierCurveTo(-.13,.473,-.268,.424,-.366,.394);c.quadraticCurveTo(-.415,.359,-.397,.286);
+    fill(c,gradient(c,-.3,.264,.26,.479,[[0,'#b55b71'],[.34,'#a24964'],[.73,'#82364f'],[1,'#592a42']]),'#563047',.012);
+    c.beginPath();c.moveTo(-.278,.381);c.quadraticCurveTo(-.083,.424,.10,.425);stroke(c,'#c67c86',.011);
+    if(r.front>.02){
+      const x=.046*r.front+.294*r.side,y=.446;
+      c.beginPath();c.moveTo(x,y-.059);c.lineTo(x+.050,y);c.lineTo(x,y+.068);c.lineTo(x-.050,y);
+      fill(c,gradient(c,x-.028,y-.034,x+.038,y+.06,[[0,'#fff0ad'],[.46,gold],[1,'#a77448']]),'#784d46',.011);
+      c.beginPath();c.moveTo(x-.027,y);c.lineTo(x,y-.035);stroke(c,'#fff0b7',.009);
+    }
   }
 
-  // Features wrap around the curved front. The far eye naturally slips behind
-  // the contour in profile. The same projection feeds the projectile emitter.
-  function project(r,longitude,y) {
-    const a=longitude+r.yaw;
-    return {x:.86*Math.sin(a),y:y+.035*(1-Math.cos(a)),depth:Math.cos(a)};
-  }
-  function mouthPoint(r){return project(r,0,.242+.025*r.crouch-.023*r.breath+.018*r.lookY)}
-  function mouth(p={}) {
-    const r=poseOf(p),q=mouthPoint(r);
-    return {x:q.x*r.sx,y:q.y*r.sy+r.floorShift};
-  }
-  function face(c,r) {
-    for(const s of [-1,1]){
-      const cheek=project(r,s*.733,.230);
-      if(cheek.depth>.015){
-        c.save();c.translate(cheek.x,cheek.y);c.scale(.157*Math.max(.20,cheek.depth),.076);
-        const blush=radial(c,0,0,0,0,0,1,[[0,'rgba(203,75,64,.55)'],[.52,'rgba(227,97,69,.37)'],[1,'rgba(241,124,84,0)']]);
-        oval(c,0,0,1,1,0,blush);c.restore();
-      }
-      const p=project(r,s*.424,.051+.018*r.lookY);
-      if(p.depth<.055)continue;
-      const open=1-r.blink,w=.089*Math.sqrt(p.depth),h=.109*(1+.085*r.breath);
-      if(open<.18){
-        c.beginPath();c.moveTo(p.x-w,p.y+.005);c.quadraticCurveTo(p.x,p.y+.043,p.x+w,p.y-.004);
-        c.lineCap='round';c.lineWidth=.026;c.strokeStyle='#683b32';c.stroke();continue;
-      }
-      const cx=p.x+.020*r.lookX,cy=p.y+.017*r.lookY;
-      const color=linear(c,cx,cy-h,cx,cy+h,[[0,'#281d28'],[.62,'#45282b'],[1,'#855136']]);
-      oval(c,cx,cy,w,h*open,-.05*s,color);
-      oval(c,cx-w*.26,cy-h*.35*open,w*.32,h*.235*open,-.15,'#fff6de');
-      oval(c,cx+w*.35,cy+h*.45*open,w*.13,h*.10*open,0,'#edb77f');
+  const clothMotion=new WeakMap();
+  function followThrough(c,r){
+    let state=clothMotion.get(c);
+    if(!state||r.time<state.time||r.time-state.time>.25){
+      state={time:r.time,drift:r.drift,lift:r.lift,dx:0,dy:0};
+      clothMotion.set(c,state);
     }
-    const p=mouthPoint(r);
-    if(p.depth<.015)return;
-    c.save();c.translate(p.x,p.y);c.scale(Math.max(.24,p.depth),1);
-    if(r.breath>.38){
-      const nx=.048+r.breath*.060,ny=.040+r.breath*.061;
-      oval(c,0,0,nx,ny,0,'#713d32');oval(c,0,-.009,nx*.80,ny*.74,0,'#512e2c');
-      oval(c,.005,ny*.52,nx*.60,ny*.22,0,'#da8b6c');
-    }else{
-      const w=.056+.044*r.grin;
-      c.beginPath();c.moveTo(-w,-.014);c.bezierCurveTo(-w*.67,.046,w*.59,.052,w,-.015);
-      c.lineCap='round';c.lineWidth=.027;c.strokeStyle='#754231';c.stroke();
+    // Substeps keep the lightly damped folds stable on low frame rates.
+    let elapsed=r.time-state.time;
+    while(elapsed>0){
+      const dt=Math.min(1/120,elapsed);
+      state.dx+=(145*(r.drift-state.drift)-16*state.dx)*dt;
+      state.dy+=(145*(r.lift-state.lift)-16*state.dy)*dt;
+      state.drift+=state.dx*dt;state.lift+=state.dy*dt;elapsed-=dt;
     }
-    c.restore();
+    state.time=r.time;r.drift=state.drift;r.lift=state.lift;
   }
-  function draw(c,p={}) {
-    const r=poseOf(p);
-    c.save();c.translate(0,r.floorShift);c.scale(r.sx,r.sy);c.lineJoin='round';c.lineCap='round';
-    flame(c,r);gel(c,r);face(c,r);c.restore();
+  function draw(c,p={}){
+    const r=pose(p), near=r.side>.02?-1:1;
+    followThrough(c,r);
+    c.save();c.translate(0,r.floor);c.scale(r.sx,r.sy);c.lineJoin='round';c.lineCap='round';
+    tail(c,r);feet(c,r);sleeve(c,r,-near,false);body(c,r);sleeve(c,r,near,true);
+    bonnet(c,r);mask(c,r);scarf(c,r);c.restore();
   }
   globalThis.InkPuppet=Object.freeze({draw,mouth});
 })();

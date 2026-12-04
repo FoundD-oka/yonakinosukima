@@ -56,9 +56,9 @@ function drawTrail(){
   if(trail.length<3||speed<world.r*7||!['jump','out'].includes(world.state))return;
   const tip=trail[0],r=world.r*.24;let last=trail.at(-1),dx=last.x-tip.x,dy=last.y-tip.y,len=Math.hypot(dx,dy);
   if(len<world.r*.96)return;const nx=-dy/len,ny=dx/len;
-  const ember=ctx.createLinearGradient(tip.x,tip.y,last.x,last.y);
-  ember.addColorStop(0,'rgba(255,163,70,0)');ember.addColorStop(.52,'rgba(255,159,63,.29)');ember.addColorStop(1,'rgba(238,107,45,.55)');
-  ctx.fillStyle=ember;ctx.beginPath();ctx.moveTo(tip.x,tip.y);
+  const trailInk=ctx.createLinearGradient(tip.x,tip.y,last.x,last.y);
+  trailInk.addColorStop(0,'rgba(116,82,138,0)');trailInk.addColorStop(.52,'rgba(118,80,141,.27)');trailInk.addColorStop(1,'rgba(77,51,93,.55)');
+  ctx.fillStyle=trailInk;ctx.beginPath();ctx.moveTo(tip.x,tip.y);
   for(let i=1;i<trail.length;i++){const a=trail[i],k=(i/(trail.length-1))**1.45;ctx.lineTo(a.x+nx*r*k,a.y+ny*r*k)}
   for(let i=trail.length-1;i>0;i--){const a=trail[i],k=i/(trail.length-1);ctx.lineTo(a.x-nx*r*k*.55,a.y-ny*r*k*.55)}
   ctx.closePath();ctx.fill();
@@ -68,7 +68,7 @@ function paint(){
   const v=world.view(),r=world.r;
   if(v.visible){
     const dist=Math.hypot(v.x-world.home.x,v.y-world.home.y);
-    const a=clamp(1-dist/(r*4),0,1);if(a>0){ctx.save();ctx.fillStyle='rgba(113,66,45,'+(.075*a)+')';ctx.beginPath();
+    const a=clamp(1-dist/(r*4),0,1);if(a>0){ctx.save();ctx.fillStyle='rgba(78,60,86,'+(.075*a)+')';ctx.beginPath();
       ctx.ellipse(v.x,world.home.y+r*.91,r*(.64+.10*a),r*.073,0,0,Math.PI*2);ctx.fill();ctx.restore()}
   }
   for(const g of world.gates)fx.gate(ctx,g,world.time,r);

@@ -352,9 +352,13 @@ class World{
     const target=['windup','jump','catch','dive'].includes(this.state)?g.center:this.aim;
     let d=target?unit(sub(target,a)):P(this.facing,-.04);
     if(this.state==='peek')d=unit(sub(this.home,a));
+    // The face relaxes at home and cracks a grin as soon as it notices a stroke.
+    const notice=this.state==='windup'?ease(clamp(this.age/.14)):(this.state==='idle'&&this.aim?1:0);
+    if(this.state==='idle')grin=.20+.09*Math.sin(t*1.76)+.66*notice;
+    if(this.state==='windup')grin=clamp(.39+.63*notice-.15*squeeze);
     const blinkCycle=(t+1.21)%3.63,blink=clamp(1-Math.abs(blinkCycle-.085)/.085);
     return {visible:this.state!=='inside',x,y,angle,sx,sy,clip,pose:{lookX:d.x,lookY:d.y,turn:this.facing,
-      back,blink,crouch:squeeze,reach,grin,blow,effort,phase:t,vx:a.vx/r,vy:a.vy/r,tilt:clamp(a.vx/(r*9),-1,1),
+      back,blink,notice,crouch:squeeze,reach,grin,blow,effort,phase:t,vx:a.vx/r,vy:a.vy/r,tilt:clamp(a.vx/(r*9),-1,1),
       localVx:(a.vx*Math.cos(angle)+a.vy*Math.sin(angle))/(r*sx),
       localVy:(a.vy*Math.cos(angle)-a.vx*Math.sin(angle))/(r*sy),
       heat:this.combo>=4?clamp((this.combo-3)*.19):0,charge:clamp((this.combo-6)*.22)}};
