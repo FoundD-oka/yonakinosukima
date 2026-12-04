@@ -1,0 +1,21 @@
+*{box-sizing:border-box}
+:root{background:#fcfbf7;color:#382b36;font-family:"Hiragino Sans","Yu Gothic",sans-serif}
+body{margin:0;min-height:100svh}
+main{min-height:100svh;display:flex;align-items:center;justify-content:center;flex-direction:column;padding:14px clamp(8px,2vw,34px) max(14px,env(safe-area-inset-bottom))}
+.stage{position:relative;width:min(100%,1680px);aspect-ratio:1918/662;isolation:isolate;overflow:hidden;background:#fcfbf7}
+canvas,video,#cover{display:block;position:absolute;inset:0;width:100%;height:100%}
+canvas{touch-action:none;cursor:crosshair;outline:none}
+canvas:focus-visible{outline:1px dashed #9a8497;outline-offset:-3px}
+video{object-fit:contain;background:#fcfbf7}#cover{object-fit:contain;pointer-events:none}
+[hidden]{display:none!important}
+footer{width:min(100%,1680px);min-height:52px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px 0}
+#hint{margin:0;font-size:.88rem;line-height:1.5;letter-spacing:.035em;color:#665661}
+nav{display:flex;align-items:center;gap:5px;flex-shrink:0}
+button{border:0;background:transparent;color:#55444e;font:inherit;font-size:.86rem;min-width:44px;min-height:44px;border-radius:22px;cursor:pointer;padding:0 10px}
+button:hover,button:focus-visible{background:#ece7e2}button:focus-visible{outline:1px solid #584255}button:disabled{opacity:.45}
+button svg{display:block;width:20px;height:20px;margin:auto;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round;fill:none}
+@media (max-aspect-ratio:1/1){main{padding-left:0;padding-right:0}.stage{aspect-ratio:1.12/1}footer{padding:10px 12px 0}#hint{font-size:.8rem}nav{gap:0}button{padding:0 7px}}
+@media (max-height:480px) and (min-aspect-ratio:1/1){main{padding:0 6px}.stage{width:min(100%,calc((100svh - 48px)*2.897))}footer{min-height:44px;padding-top:0}}
+@media(max-width:660px){footer{flex-wrap:wrap;justify-content:center}#hint{width:100%;text-align:center}nav{justify-content:center}}
+.caption{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px}.caption a{color:#715c6b;font-size:.81rem;text-underline-offset:3px}
+@media(max-width:660px){.caption{width:100%;justify-content:center}}
