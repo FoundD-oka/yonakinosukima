@@ -1,7 +1,8 @@
 // Both painters share this single, deformable droplet and its surface markings.
 function createCharacterPainter() {
   THREE.ColorManagement.legacyMode=false;
-  const size=320,view=1.32;
+  const size=320;
+  let view=1.66;
   const surface=document.createElement('canvas');
   surface.width=surface.height=size;
   const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-view,view,view,-view,.1,12);
@@ -70,12 +71,12 @@ function createCharacterPainter() {
     g.setIndex(tri);g.computeVertexNormals();return g;
   }
   const hull=mesh(torso,gelGeometry(),skin);
+  // These vertical weights also attach the facial features to the same gel surface.
+  const span=top-bottom;
+  const heightAt=y=>Math.max(0,Math.min(1,(y-bottom)/span));
   function flexible(g){
-    const pos=g.attributes.position,norm=g.attributes.normal,weights=new Float32Array(pos.count*2);
-    for(let j=0;j<pos.count;j++){
-      const q=Math.max(0,Math.min(1,(pos.getY(j)-.14)/.72));
-      weights[2*j]=q*q;weights[2*j+1]=2*q/.72;
-    }
+    const pos=g.attributes.position,norm=g.attributes.normal,weights=new Float32Array(pos.count);
+    for(let j=0;j<pos.count;j++)weights[j]=heightAt(pos.getY(j));
     softParts.push({pos,norm,rest:pos.array.slice(),normals:norm.array.slice(),weights});
   }
   flexible(hull.geometry);
@@ -97,7 +98,7 @@ function createCharacterPainter() {
     }
     const g=new THREE.BufferGeometry();
     g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
-    mesh(torso,g,material);if(y+height+Math.abs(slant)>.14)flexible(g);
+    mesh(torso,g,material);flexible(g);
   }
   const eyes=[], eyeY=-.105;
   for(const side of [-1,1]){
@@ -204,47 +205,74 @@ function createCharacterPainter() {
   let lastFallback=-Infinity;
   const spinAxis=new THREE.Vector3();
   const tipOffset=new THREE.Vector2(),tipVelocity=new THREE.Vector2(),target=new THREE.Vector2();
+  const belly=new THREE.Vector2(),bellyVelocity=new THREE.Vector2(),bellyTarget=new THREE.Vector2();
   let lastPaint=-Infinity;
-  function bendTip(x,z){
+  function spring(offset,velocity,goal,stiffness,damping,dt){
+    velocity.x+=((goal.x-offset.x)*stiffness-damping*velocity.x)*dt;
+    velocity.y+=((goal.y-offset.y)*stiffness-damping*velocity.y)*dt;
+    offset.addScaledVector(velocity,dt);
+  }
+  // The belly bends first. The narrow end follows on a slower spring and can
+  // stretch into a tail while the face stays broad enough to read.
+  function warpPoint(out,x,y,z,t,smear){
+    const tip=t*t,mid=4*t*(1-t),r=1-.48*smear*t;
+    out.set(x*r+tipOffset.x*tip+belly.x*mid, y+smear*(2.55*tip-.17),
+            z*r+tipOffset.y*tip+belly.y*mid);
+    return out;
+  }
+  function flexGel(smear){
     for(const {pos,norm,rest,normals,weights} of softParts){
       for(let i=0;i<pos.count;i++){
-        const j=3*i,w=weights[2*i],slope=weights[2*i+1];
-        pos.array[j]=rest[j]+x*w;pos.array[j+2]=rest[j+2]+z*w;
-        norm.array[j+1]=normals[j+1]-slope*(x*normals[j]+z*normals[j+2]);
+        const j=3*i,t=weights[i],x=rest[j],z=rest[j+2];
+        warpPoint(v,x,rest[j+1],z,t,smear);
+        pos.array[j]=v.x;pos.array[j+1]=v.y;pos.array[j+2]=v.z;
+        const r=1-.48*smear*t,nx=normals[j]/r,nz=normals[j+2]/r;
+        const dx=(-.48*smear*x+2*t*tipOffset.x+4*(1-2*t)*belly.x)/span;
+        const dz=(-.48*smear*z+2*t*tipOffset.y+4*(1-2*t)*belly.y)/span;
+        norm.array[j]=nx;norm.array[j+1]=(normals[j+1]-dx*nx-dz*nz)/(1+5.10*t*smear/span);norm.array[j+2]=nz;
       }
       pos.needsUpdate=true;norm.needsUpdate=true;
     }
   }
   return function paintFrame(time,pose){
-    const {yaw,pitch,roll,spin,axisX,axisY,axisZ,squash,tuck,reach,look,blink,breath}=pose;
+    const {yaw,pitch,roll,spin,axisX,axisY,axisZ,squash,tuck,reach,look,blink,breath,bend=0,smear=0,ground=0}=pose;
     spinAxis.set(axisX,axisY,axisZ).normalize();body.quaternion.setFromAxisAngle(spinAxis,spin);
     turn.rotation.set(pitch,yaw,roll,'ZXY');
-    const h=1-squash+.115*reach-.055*tuck+.025*breath;
+    const h=Math.max(.46,1-squash+.115*reach-.055*tuck+.035*breath);
     const width=1/Math.sqrt(h);
-    torso.scale.set(width,h,width);torso.position.y=-bottom*(h-1);
-    target.set(-.18*Math.sin(roll)-look*(.09+.40*squash)+.019*breath,
-               .13*reach-.16*tuck+.095*Math.sin(pitch)+.09*Math.sin(spin)*axisX);
-    // Simulate the curl separately: it follows the launch late and overshoots on landing.
+    // A smear can extend well past the normal sprite. Keep ordinary poses
+    // high-resolution while giving the tail enough room on fast frames.
+    const nextView=1.66+2.35*smear*Math.max(1,h);
+    if(nextView!==view){
+      view=nextView;camera.left=camera.bottom=-view;camera.top=camera.right=view;
+      camera.updateProjectionMatrix();
+    }
+    torso.scale.set(width,h,width);torso.position.y=-bottom*(h-1)*ground;
+    bellyTarget.set(bend*.70-.13*Math.sin(roll)+.042*breath,.15*tuck-.12*reach);
+    target.set(-bend*.71-.29*Math.sin(roll)-look*(.11+.41*squash)+.055*breath,
+               .25*reach-.27*tuck+.13*Math.sin(pitch)+.11*Math.sin(spin)*axisX);
     const elapsed=time-lastPaint;
-    if(elapsed>.25||elapsed<0){tipOffset.copy(target);tipVelocity.set(0,0);}
-    else{
+    if(elapsed>.25||elapsed<0){
+      tipOffset.copy(target);belly.copy(bellyTarget);tipVelocity.set(0,0);bellyVelocity.set(0,0);
+    }else{
       const steps=Math.max(1,Math.ceil(elapsed*120)),dt=elapsed/steps;
       for(let j=0;j<steps;j++){
-        tipVelocity.x+=((target.x-tipOffset.x)*168-12.5*tipVelocity.x)*dt;
-        tipVelocity.y+=((target.y-tipOffset.y)*168-12.5*tipVelocity.y)*dt;
-        tipOffset.addScaledVector(tipVelocity,dt);
+        spring(belly,bellyVelocity,bellyTarget,250,17,dt);
+        spring(tipOffset,tipVelocity,target,132,10,dt);
       }
     }
-    lastPaint=time;bendTip(tipOffset.x,tipOffset.y);
-    bead.position.set(.47+tipOffset.x*1.17,.98+.024*breath+.035*reach,-.015+tipOffset.y*1.17);
+    lastPaint=time;flexGel(smear);
+    warpPoint(bead.position,.47,.98+.03*breath+.04*reach,-.015,1,smear);
+    bead.position.x+=tipVelocity.x*.031;bead.position.y+=.045*smear;
     for(let i=0;i<eyes.length;i++){
-      const a=(i*2-1)*.318+.036*look,eye=eyes[i];
-      eye.position.set(...surfacePoint(a,eyeY));eye.rotation.y=a*.8;
-      eye.scale.y=Math.max(.09,(1-.91*blink)*(1-.38*squash+.09*reach));
+      const a=(i*2-1)*.318+.123*look,eye=eyes[i];
+      warpPoint(eye.position,...surfacePoint(a,eyeY),heightAt(eyeY),smear);eye.rotation.y=a*.8;
+      eye.scale.y=Math.max(.09,(1-.91*blink)*(1-.50*squash+.12*reach));
     }
-    lips.scale.set(1+.72*squash,1-.42*squash+.45*reach,1);
-    if(renderer&&!renderer.getContext().isContextLost()){renderer.render(scene,camera);return surface;}
-    if(time-lastFallback>=1/30){softwareFrame();lastFallback=time;}
+    warpPoint(lips.position,...surfacePoint(.044*look,-.236),heightAt(-.236),smear);
+    lips.scale.set(1+.85*squash,Math.max(.40,1-.74*squash+.57*reach),1);
+    if(renderer&&!renderer.getContext().isContextLost()){renderer.render(scene,camera);surface.characterView=view;return surface;}
+    if(time-lastFallback>=1/30-1e-6){softwareFrame();soft.characterView=view;lastFallback=time;}
     return soft;
   };
 }

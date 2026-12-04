@@ -20,8 +20,11 @@
   let strokeDistance=0,strokeBounds=null;
   const ramp=(t,a,b)=>ease(limit((t-a)/(b-a),0,1));
   let action, heading, windupOrigin, entryRoll, exitRoll;
-  let entryPose, exitPose;
-  const rest=()=>({yaw:-.13,pitch:.045,roll:0,spin:0,axisX:1,axisY:0,axisZ:0,squash:0,tuck:0,reach:0,look:0,blink:0,breath:0});
+  let entryPose,exitPose,exitSide;
+  const exits=['peek','ribbon','roll','rocket'];
+  const exitLength={peek:1.26,ribbon:.94,roll:1.03,rocket:.86};
+  let exitStyle;
+  const rest=()=>({yaw:-.13,pitch:.045,roll:0,spin:0,axisX:1,axisY:0,axisZ:0,squash:0,tuck:0,reach:0,look:0,blink:0,breath:0,bend:0,smear:0,ground:0});
   const blended=(a,b,t)=>Object.fromEntries(Object.keys(a).map(k=>[k,mix(a[k],b[k],t)]));
 
   let width=1,height=1,radius=40,time=0,lastTime=null;
@@ -119,7 +122,7 @@
     // Ease the visible half of the crossing inward when the slit grazes an edge.
     const margin=Math.min(radius*g.scale*1.08,width/2,height/2);
     const safe=point(limit(p.x,margin,width-margin),limit(p.y,margin,height-margin));
-    return lerp(p,safe,ease(offset));
+    return lerp(p,safe,ease(Math.min(1,offset)));
   }
   function close(g){if(g && g.closed===null) g.closed=time;}
   function selectGate(g){
@@ -137,7 +140,7 @@
     action=choices[moveIndex[band]];
     moveIndex[band]=(moveIndex[band]+1)%choices.length;
     heading=d>.5?point(dx/d,dy/d):point(-current.side.x,-current.side.y);
-    entryRoll=Math.atan2(current.side.x,current.side.y);
+    entryRoll=Math.atan2(-current.side.x,-current.side.y);
     entryPose=previousPose;
     windupOrigin={...start};
     setState('anticipate',clips[action].windup*(reduced?.72:1));
@@ -145,17 +148,27 @@
   function beginExit(){
     close(current);selectGate(queue.shift());
     actor=unit(poseAt(current,-1));actorScale=current.scale;
-    exitRoll=Math.atan2(-current.side.x,-current.side.y);
-    setState('exit',reduced?.48:.77);ping('exit');
+    exitSide={...current.side};exitStyle=exits[completed%exits.length];
+    exitRoll=Math.atan2(-exitSide.x,-exitSide.y);
+    setState('exit',reduced?.52:exitLength[exitStyle]);ping('exit');
   }
-  // Look first, compress and hold the silhouette, then release on takeoff.
-  function charge(u){return ramp(u,.12,.65);}
-  function peek(u){
-    if(reduced)return ease(u);
-    const faceVisible=.54;
-    if(u<.34)return faceVisible*ramp(u,0,.34);
-    if(u<.53)return faceVisible;
-    return faceVisible+(1-faceVisible)*ramp(u,.53,1);
+  function charge(u){return ramp(u,.15,.69);}
+  const pulse=(u,a,b)=>Math.sin(Math.PI*ramp(u,a,b));
+  function exitOffset(u){
+    if(reduced)return mix(-1,1,ease(u));
+    switch(exitStyle){
+      case 'peek':   // Eyes out, hold, duck, then commit.
+        return -1+1.31*ramp(u,0,.28)-.53*ramp(u,.47,.61)+1.22*ramp(u,.66,1);
+      case 'ribbon': return -1+.96*ramp(u,0,.36)+1.04*ramp(u,.41,1);
+      case 'roll':   return -1+1.05*ramp(u,0,.40)+.95*ramp(u,.46,1);
+      case 'rocket': return -1+.66*ramp(u,0,.26)-.16*ramp(u,.28,.43)+1.5*ramp(u,.48,.92);
+    }
+  }
+  function exitPosition(u){
+    const p=poseAt(current,exitOffset(u));
+    // The rolling and crawling exits slide along the drawn lip as they emerge.
+    const sway=exitStyle==='ribbon'?.41*Math.sin(2*Math.PI*u):exitStyle==='roll'?.55*pulse(u,.20,.94):0;
+    return plus(p,current.t,reduced?0:radius*current.scale*sway);
   }
   function takeInput(){
     if((state==='idle'||state==='return')&&queue[0]?.role==='entry') beginEntry();
@@ -187,7 +200,7 @@
         effects.burst(px(actor),Math.atan2(heading.y,heading.x),'launch');
       }
     } else if(state==='approach'){
-      const from=px(start),to=poseAt(current,1);
+      const from=px(start),to=poseAt(current,.80);
       const path=portalTricks.path(action,u,heading,reduced);
       const p=lerp(from,to,path.travel);
       const arc=radius*path.lift;
@@ -199,25 +212,35 @@
       const margin=radius*Math.min(startScale,current.scale);
       p.x+=limit(radius*path.x,Math.min(0,margin-p.x),Math.max(0,width-margin-p.x));
       p.y+=limit(radius*path.y,Math.min(0,margin-p.y),Math.max(0,height-margin-p.y));
-      actor=unit(p);actorScale=mix(startScale,current.scale,ease(u));
-      if(u===1) setState('enter',.35);
+      // Bend the final approach along the slit normal so the dive flows through the lip.
+      const join=ramp(u,.71,1),lead=.80+.64*(1-u)/.29;
+      actor=unit(lerp(p,poseAt(current,lead),join));
+      actorScale=mix(startScale,current.scale,ramp(u,.21,.98));
+      if(u===1)setState('enter',reduced?.32:.43);
     } else if(state==='enter'){
-      actorScale=current.scale;actor=unit(poseAt(current,mix(1,-1,ease(u))));
+      actorScale=current.scale;actor=unit(poseAt(current,mix(.80,-1.42,.48*u+.52*ease(u))));
       if(u===1){
         effects.burst(current.pos,Math.atan2(current.t.y,current.t.x),'entry');
         setState('inside');takeInput();
       }
     } else if(state==='exit'){
-      actorScale=current.scale;actor=unit(poseAt(current,mix(-1,1,peek(u))));
+      actorScale=current.scale;actor=unit(exitPosition(u));
       if(u===1){
-        exitPose=characterPose();completed++;combo++;
+        exitPose=characterPose();exitPose.spin=0;completed++;combo++;
         effects.setCount(combo);effects.burst(current.pos,Math.atan2(current.t.y,current.t.x),'score');
         playComboChord();close(current);start={...actor};startScale=actorScale;current=null;
         setState('return',limit(.72+dist(px(start),px(center))/690,.75,1.55));takeInput();
       }
     } else if(state==='return'){
-      actor=lerp(start,center,ease(u));actorScale=mix(startScale,1,ease(limit(u*2,0,1)));
+      const land=.72,progress=reduced?ease(u):ramp(u,0,land);
+      actor=lerp(start,center,progress);actorScale=mix(startScale,1,ramp(u,0,.64));
       const margin=radius*actorScale*1.08, p=px(actor);
+      if(!reduced){
+        const carry=radius*startScale*.66*pulse(u,0,.52);
+        p.x+=exitSide.x*carry;p.y+=exitSide.y*carry;
+        const height=exitStyle==='ribbon'?.24:exitStyle==='rocket'?1.12:.65;
+        p.y-=radius*(height*pulse(u,0,land)+.19*pulse(u,.77,.94));
+      }
       actor=unit(point(limit(p.x,margin,width-margin),limit(p.y,margin,height-margin)));
       if(u===1){actor={...center};setState('idle');}
     }
@@ -272,21 +295,59 @@
     const breathing=reduced?0:Math.sin(time*2.1);
     const blink=reduced?0:Math.max(0,1-Math.abs((time+1.4)%3.85-.13)/.12);
     pose.breath=breathing;pose.blink=blink;
-    if(state==='idle') return pose;
+    if(state==='idle'){
+      pose.ground=1;
+      if(!reduced){
+        const cycle=elapsed%7.2;
+        const glance=pulse(cycle,1.0,2.16)-.85*pulse(cycle,2.05,3.34);
+        const wiggle=pulse(cycle,4.44,5.53)*Math.sin((cycle-4.44)*7.9);
+        pose.look=.86*glance;pose.yaw+=.32*glance;
+        pose.bend=.21*glance+.45*wiggle;pose.roll=.105*wiggle;
+        pose.squash=.13*pulse(cycle,4.22,4.71)-.075*pulse(cycle,4.73,5.12);
+      }
+      return pose;
+    }
     if(state==='return'){
-      // Ease out of the burst, then let the jelly settle on landing.
-      const moving=blended(exitPose||pose,pose,ramp(u,0,.34));
-      moving.squash+=reduced?0:.13*Math.sin(Math.PI*ramp(u,.71,1));
+      pose.ground=ramp(u,.55,.72);
+      const moving=blended(exitPose||pose,pose,ramp(u,0,.44));
+      if(!reduced){
+        const impact=pulse(u,.66,.79),rebound=pulse(u,.78,.89),settle=pulse(u,.87,.99);
+        const side=Math.abs(exitSide.x)>.16?exitSide.x:(start.x<.5?1:-1);
+        moving.squash+=.45*impact-.16*rebound+.10*settle;
+        moving.bend+=side*(.38*pulse(u,.05,.58)-.64*impact+.32*rebound);
+        moving.roll+=side*.19*pulse(u,.03,.67);
+        moving.blink=Math.max(moving.blink,.86*impact);
+      }
       return moving;
     }
     if(state==='exit'){
-      const pop=ramp(u,.52,.93);
-      pose.roll=exitRoll*(1-pop)*(reduced?.12:1);
-      pose.yaw=.26*current.side.x*(1-pop);
-      pose.look=current.side.x*(1-pop);
-      pose.tuck=.62*(1-pop);pose.reach=.92*pop;
-      pose.squash=-.12*Math.sin(Math.PI*pop);
-      pose.blink=0;
+      const side=current.side,hand=current.t.x<0?-1:1;
+      pose.blink=0;pose.breath=0;
+      if(reduced){pose.look=side.x*(1-u);pose.reach=.32*u;return pose;}
+      const pop=ramp(u,.55,.95);
+      pose.roll=exitRoll*(1-pop);pose.yaw=.28*side.x*(1-pop);
+      pose.reach=.82*pop;pose.tuck=.40*(1-pop);pose.look=side.x;
+      switch(exitStyle){
+        case 'peek':
+          pose.look+=hand*(.92*ramp(u,.22,.32)-1.65*ramp(u,.36,.48)+.73*ramp(u,.56,.69));
+          pose.bend=hand*(.35*pulse(u,.21,.55)-.49*pulse(u,.55,.86));
+          pose.squash=.31*pulse(u,.45,.69)-.18*pulse(u,.69,.96);
+          pose.blink=.83*pulse(u,.49,.59);break;
+        case 'ribbon':
+          pose.bend=hand*.95*Math.sin(2*Math.PI*u);
+          pose.squash=.26*pulse(u,.09,.47);pose.smear=.70*pulse(u,.39,.90);
+          pose.roll+=hand*.75*pulse(u,.25,.90);break;
+        case 'roll':
+          pose.axisX=.12;pose.axisY=.16;pose.axisZ=1;
+          pose.spin=-hand*2*Math.PI*ramp(u,.33,.94);
+          pose.squash=.40*pulse(u,.16,.54);pose.bend=hand*.55*pulse(u,.51,.87);break;
+        case 'rocket': {
+          const shoot=pulse(u,.43,.94);
+          pose.squash=.41*pulse(u,.18,.52);pose.smear=1.02*shoot;
+          pose.roll=mix(pose.roll,Math.atan2(side.x,side.y),shoot);
+          pose.blink=.71*pulse(u,.26,.42);break;
+        }
+      }
       return pose;
     }
     const clip=clips[action], strength=reduced?.28:1;
@@ -294,16 +355,20 @@
     pose.yaw=.63*heading.x;
     if(state==='anticipate'){
       const c=charge(u);
-      pose.squash=clip.coil*c*strength;
+      pose.ground=1;pose.squash=clip.coil*c*strength;
+      pose.bend=heading.x*(.29*ramp(u,0,.30)-.67*c)*strength;
+      pose.look=heading.x*(1+.24*pulse(u,0,.48));
       pose.roll=heading.x*.21*c*strength;
       pose.pitch=.05+.18*c*strength;pose.tuck=.66*c;pose.reach=0;
       return blended(entryPose,pose,ramp(u,0,.25));
     }
     const diveRoll=entryRoll*(reduced?.12:1);
     if(state==='approach'){
-      const spring=1-ramp(u,0,.19), airborne=Math.sin(Math.PI*u);
+      const spring=action==='catapult'?1-ramp(u,.22,.40):1-ramp(u,0,.19), airborne=Math.sin(Math.PI*u);
       const settle=ramp(u,.57,1);
-      pose.squash=clip.coil*spring*strength-.13*Math.sin(Math.PI*ramp(u,0,.46))*strength;
+      pose.ground=spring;pose.bend=heading.x*(-.38*spring+.43*pulse(u,.10,.55))*strength;
+      pose.smear=.32*ramp(u,.67,1)*strength;
+      pose.squash=clip.coil*spring*strength-.22*Math.sin(Math.PI*ramp(u,0,.46))*strength;
       pose.tuck=mix(.66,.48,1-spring)+.41*airborne;
       pose.pitch=.05+.18*spring*strength+.22*airborne*strength;
       pose.reach=(1-spring)*(.73-.46*airborne);
@@ -311,6 +376,8 @@
       portalTricks.pose(action,pose,u,heading,reduced);
       return pose;
     }
+    pose.smear=(.32+.59*pulse(u,0,.77)-.32*ramp(u,.70,1))*strength;
+    pose.bend=-heading.x*.36*pulse(u,.1,.86)*strength;
     pose.roll=diveRoll;pose.tuck=.48+.34*ramp(u,0,.62);
     pose.reach=.73*(1-ramp(u,0,.7));pose.pitch=.05;
     return pose;
@@ -324,15 +391,16 @@
     const bob=reduced?0:Math.sin(time*2.1)*2.7*(state==='idle'?1:state==='return'?ramp(u,0,.65):0);
     const shadowFade = state==='idle'||state==='anticipate'?1:state==='approach'?1-ramp(u,0,.57):state==='return'?ease(u):0;
     if(shadowFade>.005){
-      ctx.save();ctx.translate(p.x,p.y+radius*.99);ctx.scale(radius*.81,radius*.17);
+      const groundY=state==='return'?mix(px(start).y,height*.5,reduced?ease(u):ramp(u,0,.72)):p.y;
+      ctx.save();ctx.translate(p.x,groundY+r*.77);ctx.scale(r*.81,r*.14);
       const s=ctx.createRadialGradient(0,0,0,0,0,1);
       s.addColorStop(0,'rgba(62,38,94,'+(.19*shadowFade)+')');s.addColorStop(.56,'rgba(71,46,99,'+(.10*shadowFade)+')');s.addColorStop(1,'rgba(60,37,91,0)');
       ctx.fillStyle=s;ctx.fillRect(-1,-1,2,2);ctx.restore();
     }
     ctx.save();if(crossing)clipGate(current);
     effects.aura(p,r,state,time);
-    const extent=r*2.53;
     const frame=paintCharacter(time,characterPose());
+    const extent=r*1.917*(frame.characterView||1.66);
     ctx.drawImage(frame,p.x-extent/2,p.y-extent/2+bob,extent,extent);
     if(state==='approach')effects.rememberPose(frame,p.x,p.y+bob,extent,time);
     ctx.restore();
