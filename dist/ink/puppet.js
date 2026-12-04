@@ -1,251 +1,167 @@
-/* An articulated ink drawing. Its silhouette and expression are constructed in local
-   body coordinates so physics can rotate, stretch or cut across the whole puppet. */
+// Vector rendering of the ember slime, used when a WebGL context is unavailable.
+// All points, including the emission point, are in units of the resting radius.
 (() => {
   'use strict';
-  const ink='#32182f', shade='#4d3b53', violet='#64536a';
-  const lim=(x,lo=0,hi=1)=>Math.min(hi,Math.max(lo,x));
-  const mix=(a,b,t)=>a+(b-a)*t;
-  const smooth=v=>{v=lim(v);return v*v*(3-2*v)};
-  const field=(p,key,lo=0,hi=1)=>lim(Number.isFinite(p[key])?p[key]:0,lo,hi);
   const tau=Math.PI*2;
+  const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+  const value=(pose,key)=>Number.isFinite(pose[key])?pose[key]:0;
 
-  function rig(p){
-    const turn=field(p,'turn',-1,1),side=turn<0?-1:1;
-    const back=field(p,'back'),swing=field(p,'reach'),squat=field(p,'crouch');
-    const phase=Number.isFinite(p.phase)?p.phase:0,blow=field(p,'blow');
-    const effort=field(p,'effort'),tilt=field(p,'tilt',-1,1)*side;
-    const yaw=Math.abs(turn),inFlight=swing*(1-squat*.76);
-    const tiltBody=tilt*.049+swing*.043;
-    const fy=1-squat*.15-effort*.027+Math.sin(phase*3.4)*.009;
-    const fx=1+squat*.10+blow*.060;
-    return {side,yaw,back,phase,swing,inFlight,squat,effort,blow,fy,fx,tiltBody,
-      grin:field(p,'grin'),eyeshut:field(p,'blink'),lx:side*field(p,'lookX',-1,1),
-      ly:field(p,'lookY',-1,1),heat:field(p,'heat'),charge:field(p,'charge')};
+  function poseOf(p) {
+    const time=value(p,'phase'),turn=clamp(value(p,'turn'),-1,1),back=clamp(value(p,'back'));
+    const crouch=clamp(value(p,'crouch')),breath=clamp(value(p,'blow'));
+    const charge=clamp(value(p,'charge')),heat=clamp(value(p,'heat'));
+    const yaw=turn*1.03+(turn<0?-1:1)*back*(Math.PI-Math.abs(turn)*1.03);
+    const sx=1+crouch*.09+breath*.06,sy=1-crouch*.17+value(p,'reach')*.035;
+    const bend=-clamp((p.localVx??value(p,'vx'))*.055,-.54,.54);
+    return {time,turn,yaw,crouch,breath,charge,heat,sx,sy,
+      floorShift:.92*(1-sy),bend,
+      hot:clamp(heat*.69+charge*.31),
+      wick:bend+.056*Math.sin(time*4.5)+.027*Math.sin(time*8.3+.6),
+      lift:clamp((p.localVy??value(p,'vy'))*.035,-.28,.25),
+      blink:clamp(value(p,'blink')),grin:clamp(value(p,'grin')),
+      lookX:clamp(value(p,'lookX'),-1,1),lookY:clamp(value(p,'lookY'),-1,1)};
   }
-  // Drop the chest toward its contacts during a compression. Gaze and turning only
-  // alter the face; roll and ballistic motion are supplied by the game world.
-  function world(r,x,y){
-    return {x:r.side*(x*r.fx+y*r.tiltBody),y:y*r.fy+r.squat*.125};
+  function oval(c,x,y,rx,ry,tilt,paint) {
+    c.beginPath();c.ellipse(x,y,Math.max(.001,rx),Math.max(.001,ry),tilt,0,tau);
+    c.fillStyle=paint;c.fill();
   }
-  function expression(r){
-    const a=r.yaw,turnAway=smooth(r.back),b=r.blow;
-    const glide=r.inFlight;
-    return {
-      tx:.36*a+turnAway*.64+.025*r.lx, ty:-.005+r.ly*.033-glide*.030,
-      width:1-.23*a, liftFar:a*.052,
-      open:smooth(b), grin:.61+.38*r.grin-.24*r.effort,
-      jaw:.053*r.squat+.036*glide
-    };
+  function linear(c,x1,y1,x2,y2,stops) {
+    const g=c.createLinearGradient(x1,y1,x2,y2);
+    for(const [at,color] of stops)g.addColorStop(at,color);
+    return g;
   }
-  function lip(r,f){
-    const forward=.23*r.yaw+.02*r.lx;
-    return {x:f.tx+(.04*r.yaw+forward*(.72+f.open*.23))*f.width, y:f.ty+.20+f.jaw*.42-.034*r.yaw};
-  }
-  function mouth(p={}){const r=rig(p),v=lip(r,expression(r));return world(r,v.x,v.y)}
-
-  function brush(c,fill,width=.022,stroke=ink){
-    if(fill){c.fillStyle=fill;c.fill()}
-    if(width){c.lineWidth=width;c.strokeStyle=stroke;c.stroke()}
-  }
-  function line(c,x,y,cx,cy,dx,dy,color,w){
-    c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(cx,cy,dx,dy);
-    c.strokeStyle=color;c.lineWidth=w;c.stroke();
-  }
-  function ellipse(c,x,y,rx,ry,rotation,fill,w=0){
-    c.beginPath();c.ellipse(x,y,Math.max(.002,rx),Math.max(.002,ry),rotation,0,tau);brush(c,fill,w);
-  }
-  // Each contour point has its own front and three-quarter registration. This lets
-  // the cheek round out while the crown sweeps toward the tail during a turn.
-  function torso(c,r){
-    const y=r.yaw*(1-r.back*.73),lean=r.inFlight*.10+r.squat*.035,top=r.charge*.027;
-    const x=(a,b)=>mix(a,b,y), lift=(a,b)=>mix(a,b,y);
-    c.beginPath();
-    c.moveTo(x(-.57,-.43),.46);
-    c.quadraticCurveTo(x(-.71,-.67),.25,x(-.683,-.61),lift(-.07,-.12));
-    c.quadraticCurveTo(x(-.69,-.72)-lean*.5,lift(-.39,-.27),x(-.705,-.91)-lean,lift(-.77,-.43)-top);
-    c.quadraticCurveTo(x(-.49,-.72),lift(-.71,-.53),x(-.34,-.43),lift(-.605,-.55));
-    c.lineTo(x(-.278,-.61)-lean*.50,lift(-.772,-.69)-top);
-    c.lineTo(x(-.182,-.34),lift(-.645,-.635));
-    c.lineTo(x(-.028,-.46)-lean*.63,lift(-.914,-.868)-top);
-    c.quadraticCurveTo(x(.055,-.18),lift(-.777,-.855),x(.145,.060),lift(-.636,-.707));
-    c.lineTo(x(.212,-.133)-lean*.18,lift(-.72,-.755));
-    c.lineTo(x(.267,.191),lift(-.59,-.602));
-    c.quadraticCurveTo(x(.455,.439),lift(-.718,-.58),x(.678,.636),lift(-.795,-.456));
-    c.quadraticCurveTo(x(.73,.702),lift(-.488,-.333),x(.69,.704),lift(-.116,-.066));
-    c.bezierCurveTo(x(.729,.798),.22,x(.619,.646),.53,x(.499,.432),.675);
-    c.quadraticCurveTo(x(.371,.324),.748,x(.182,.133),.737);
-    c.quadraticCurveTo(x(-.061,-.105),.703,x(-.303,-.291),.755);
-    c.quadraticCurveTo(x(-.479,-.451),.784,x(-.57,-.43),.46);
-    c.closePath();
+  function radial(c,x1,y1,inner,x2,y2,outer,stops) {
+    const g=c.createRadialGradient(x1,y1,inner,x2,y2,outer);
+    for(const [at,color] of stops)g.addColorStop(at,color);
+    return g;
   }
 
-  function foot(c,r,s){
-    const near=s<0?1:1-r.yaw*.24;
-    const walk=r.inFlight*(s<0?.20:-.10);
-    const xx=s*(.405-.12*r.yaw)+(s<0?-.04:.014)-r.yaw*.046;
-    const yy=.55+.058*r.squat+(s<0?0:-.035*r.yaw);
-    c.save();c.translate(xx,yy);c.rotate(s*(-.08+.30*r.squat)+walk*1.85);
-    c.scale(.97*near,near);
-    c.beginPath();c.moveTo(-.19,-.143);
-    c.bezierCurveTo(-.197,.017,-.175,.222,-.097,.319-.12*r.squat);
-    c.quadraticCurveTo(-.071,.365-.13*r.squat,-.045,.357-.13*r.squat);
-    c.quadraticCurveTo(.027,.30-.12*r.squat,.070,.216-.1*r.squat);
-    c.quadraticCurveTo(.161,.156-.08*r.squat,.196,.071);
-    c.lineTo(.14,-.127);c.closePath();brush(c,s>0&&r.yaw>.25?'#59455c':'#604c64',.025);c.restore();
-  }
-  function arm(c,r,s){
-    const far=s>0?r.yaw:0;
-    const stroke=.022;
-    const stretch=r.inFlight;
-    const waved=Math.sin(r.phase*3.35+s*.8);
-    const x=s*(.517-.082*far)-r.back*r.yaw*.03,y=.104+.054*r.squat;
-    c.save();c.translate(x,y);
-    c.scale(s*(1-.24*far),1);
-    // The elbows lag the gaze, and the far arm foreshortens in profile.
-    const raised=.095+.27*r.grin+.065*waved-.09*r.squat;
-    const angle=-raised+stretch*(s<0?.70:-.28)+r.blow*(s<0?.56:.10);
-    c.rotate(angle);
-    const ext=.38+stretch*.105-far*.074,claw=(1-far*.4)*(.028+stretch*.043);
-    c.beginPath();c.moveTo(-.095,-.102);
-    c.quadraticCurveTo(.021,-.219,.164,-.209);
-    c.quadraticCurveTo(.279,-.215,ext-.026,-.132);
-    c.quadraticCurveTo(ext-.004,-.124,ext+.052,-.127-claw);
-    c.quadraticCurveTo(ext+.054,-.107,ext+.019,-.061);
-    c.lineTo(ext+.067,-.052);
-    c.quadraticCurveTo(ext+.037,-.008,ext-.003,.011);
-    c.lineTo(ext+.027,.028);
-    c.quadraticCurveTo(.247,.171,.028,.186);
-    c.quadraticCurveTo(-.076,.174,-.095,.105);
-    c.closePath();brush(c,s>0&&r.yaw>.35?'#514054':'#614c65',stroke);
-    line(c,.13,-.162,.223,-.169,.270,-.148,'#8a7488',.009);
-    c.restore();
-  }
-  function quills(c,r){
-    const s=r.yaw*(1-r.back*.40),stretch=r.inFlight,profile=smooth(s+.12);
-    // The silhouette stays readable front-on. Sweeping side quills take its place
-    // as the front ear rotates toward profile.
-    for(const side of [-1,1]){
-      const trail=side<0?profile:profile*.06;
-      const flared=.082*r.heat+.11*stretch*trail;
-      c.save();c.scale(side,1);
-      c.beginPath();c.moveTo(.52,-.40);
-      c.quadraticCurveTo(.65,-.412,.774+trail*.16+flared,-.464-trail*.02);
-      c.quadraticCurveTo(.706+trail*.12,-.35,.678+trail*.09,-.249);
-      c.quadraticCurveTo(.748+trail*.11,-.282,.826+trail*.18+flared,-.284+trail*.11);
-      c.quadraticCurveTo(.772+trail*.09,-.219,.687+trail*.09,-.137);
-      c.quadraticCurveTo(.716,-.139,.779+trail*.22+flared,-.098+trail*.15);
-      c.quadraticCurveTo(.696,.033,.616,.094+trail*.07);
-      c.lineTo(.50,.048);c.closePath();brush(c,'#5d4660',.018);c.restore();
-    }
-  }
-  function coat(c,r){
-    c.save();torso(c,r);c.clip();
-    const wash=c.createLinearGradient(-.55,-.75,.72,.83);
-    wash.addColorStop(0,'#756071');wash.addColorStop(.35,'#68556d');wash.addColorStop(.71,'#614f66');wash.addColorStop(1,'#59465b');
-    c.fillStyle=wash;c.fillRect(-1.3,-1.3,2.6,2.6);
-    const edge=c.createRadialGradient(-.24,-.28,.12,-.08,-.14,1.1);
-    edge.addColorStop(0,'rgba(105,90,114,.01)');edge.addColorStop(.64,'rgba(70,43,77,.018)');edge.addColorStop(1,'rgba(47,27,49,.16)');
-    c.fillStyle=edge;c.fillRect(-1,-.97,2,2);
-    c.lineCap='round';
-    // Sparse dry-brush strokes follow anatomy rather than a screen-space texture.
-    for(let i=0;i<13;i++){
-      const x=-.66+i*.108;
-      const a=Math.cos(i*2.7),fade=r.back*.11+.018;
-      line(c,x,.78-.053*a,x-.065,.57,x-.075,.411+a*.047,`rgba(211,180,201,${fade})`,.009+(i%3)*.003);
-    }
-    if(r.back>.02){
-      c.globalAlpha*=r.back;const cx=-.08*r.yaw;
-      for(let i=-6;i<=6;i++){
-        const u=i/7,k=i%2===0?1:.72;
-        line(c,cx+u*.45,-.49+u*u*.12,cx+u*.665,.10,cx+u*.47,.56-u*u*.11,
-          i%3===0?'rgba(49,29,52,.21)':'rgba(176,151,179,.22)',.009*k);
-      }
-    }
-    c.restore();
-    torso(c,r);brush(c,null,.026);
-    line(c,-.659-r.yaw*.10,-.641+r.yaw*.18,-.533-r.yaw*.07,-.619+r.yaw*.13,-.429-r.yaw*.028,-.586+r.yaw*.089,'#887082',.013);
+  function flame(c,r) {
+    const b=r.wick, h=-1.18-r.lift*.48-r.hot*.18-.022*Math.sin(r.time*6.7);
+    const tx=b*(1+.22*r.hot)+.08, base=-.47;
+    const glow=radial(c,b*.37,-.76,0,b*.28,-.78,.48+r.hot*.14,
+      [[0,'rgba(255,197,93,.42)'],[.46,'rgba(255,157,61,.16)'],[1,'rgba(255,115,56,0)']]);
+    oval(c,b*.28,-.76,.54+r.hot*.12,.54+r.hot*.12,0,glow);
+    c.beginPath();c.moveTo(-.25,base+.04);
+    c.bezierCurveTo(-.43,-.80,-.07+b*.17,-.88,tx,h);
+    c.bezierCurveTo(tx+.025,h+.21,.24+b*.8,-.94,.18+b*.44,-.78);
+    c.bezierCurveTo(.29+b*.36,-.81,.28+b*.37,-.91,.31+b*.47,-.94);
+    c.bezierCurveTo(.40+b*.15,-.73,.30,-.53,.16,base+.02);
+    c.closePath();c.fillStyle=linear(c,0,h,0,base+.04,
+      [[0,'#e95d36'],[.25,'#ff882b'],[.58,'#ffb934'],[1,'#ffe68b']]);c.fill();
+    c.beginPath();c.moveTo(-.17,base);
+    c.bezierCurveTo(-.23,-.70,-.035+b*.40,-.77,tx*.72,h+.145);
+    c.bezierCurveTo(tx*.69+.045,h+.24,.17+b*.29,-.77,.098+b*.23,-.71);
+    c.bezierCurveTo(.17+b*.16,-.72,.19+b*.12,-.77,.22+b*.20,-.80);
+    c.quadraticCurveTo(.26,-.56,.115,base);c.closePath();c.fillStyle='#ffdf69';c.fill();
+    c.beginPath();c.moveTo(-.085,base);
+    c.quadraticCurveTo(-.17,-.65,.025+b*.32,-.835+r.lift*.07);
+    c.quadraticCurveTo(.038+b*.28,-.74,.09,-.68);c.quadraticCurveTo(.15,-.60,.09,base);
+    c.closePath();c.fillStyle='#fff4ae';c.fill();
   }
 
-  function eye(c,r,f,s){
-    const far=s>0?r.yaw:0;
-    const x=f.tx+s*(.333+(.008*r.grin))*f.width;
-    const y=f.ty-.175+f.jaw*.22+s*(-.006-r.yaw*.067);
-    const w=(s<0?.239:.227)*f.width*(1-.54*far)*(1+(s<0?.16:0)*r.yaw);
-    const h=(s<0?.248:.244)*(1+.042*r.effort)*(1-.23*far);
-    const lid=lim(r.eyeshut+.07*r.blow+.05*r.effort);
-    c.save();c.translate(x,y);c.rotate(-s*(.085+.20*r.effort+.065*r.charge)+r.yaw*.14);c.scale(1,1-.968*lid);
-    c.beginPath();c.moveTo(-w*.98,-h*.11);
-    c.bezierCurveTo(-w*.96,-h*.68,-w*.61,-h*1.01,-w*.02,-h*.99);
-    c.bezierCurveTo(w*.50,-h*1.02,w*.95,-h*.60,w,h*.03);
-    c.bezierCurveTo(w*1.04,h*.62,w*.64,h*.98,w*.12,h);
-    c.bezierCurveTo(-w*.48,h*1.045,-w*1.07,h*.70,-w*.98,-h*.11);
-    c.closePath();
-    const paint=c.createLinearGradient(-w*.25,-h*.99,w*.4,h);
-    paint.addColorStop(0,r.heat>.45?'#f86c70':'#df566c');paint.addColorStop(.45,r.heat>.45?'#f35b6a':'#e35970');paint.addColorStop(1,'#cb465f');
-    brush(c,paint,.0175);
-    if(lid<.88){
-      c.save();c.clip();
-      for(let i=0;i<9;i++){
-        const u=Math.sin(7.73*i+s*1.3),v=Math.cos(i*2.41+s*.59);
-        ellipse(c,w*u*.82,h*v*.78,.004+i%3*.0016,.005,0,'rgba(103,44,72,.15)');
-      }
-      const px=w*(r.lx*.31+.065*r.yaw),py=h*(r.ly*.33+.062);
-      ellipse(c,px,py,.026*(1-.24*far),.028,-.12,'#44243c');
-      c.restore();
-    }
-    c.restore();
+  function silhouette(c,r) {
+    const swell=.024*Math.sin(r.time*3.8),left=r.bend*.10,right=r.bend*.045;
+    c.beginPath();c.moveTo(-.08+left,-.60);
+    c.bezierCurveTo(.14+left,-.66,.37+right,-.51,.54+right,-.35);
+    c.bezierCurveTo(.74,-.16,.95+swell,.11,.943,.42);
+    c.bezierCurveTo(.939,.75,.72,.875,.43,.906);
+    c.bezierCurveTo(.16,.936,-.21,.932,-.45,.908);
+    c.bezierCurveTo(-.75,.885,-.94,.74,-.951,.47);
+    c.bezierCurveTo(-.973-swell,.18,-.83,-.045,-.64,-.23);
+    c.bezierCurveTo(-.48,-.39,-.32,-.51,-.08+left,-.60);c.closePath();
   }
-  function grin(c,r,f){
-    const b=f.open;
-    const anchor=lip(r,f);
-    const hw=f.width*(.55+.03*f.grin)*(1-b*.84);
-    const center=mix(f.tx+.025*r.yaw,anchor.x,b), y=mix(f.ty+.017+f.jaw*.6,anchor.y,b);
-    const smile=f.grin-.22*r.blow;
-    const top=.112+.08*smile,depth=.362+.17*smile;
-    const skew=r.yaw*.05;
-    c.save();c.translate(center,y);c.rotate(-.043-r.yaw*.055);
-    function lips(){c.beginPath();c.moveTo(-hw,mix(.011+skew,-.004,b));
-    c.bezierCurveTo(-hw*.65,mix(top,-.120,b),hw*.52,mix(top+.035,-.124,b),hw,mix(-.022-skew,-.006,b));
-    c.bezierCurveTo(hw*1.01,mix(depth*.44,.125,b),hw*.56,mix(depth, .149,b),hw*.09,mix(depth,.147,b));
-    c.bezierCurveTo(-hw*.54,mix(depth+.012,.144,b),-hw*1.01,mix(depth*.47,.120,b),-hw,mix(.011+skew,-.004,b));
-    c.closePath();}
-    lips();brush(c,b>.57?'#49273e':'#f8f2e9',.022);
+  function gel(c,r) {
+    silhouette(c,r);
+    const shell=radial(c,-.28,-.22,.02,-.04,.09,1.13,
+      [[0,'#ffd39a'],[.30,'#ffae69'],[.60,'#fc864d'],[.80,'#ed6443'],[.95,'#b9493a'],[1,'#983e38']]);
+    c.fillStyle=shell;c.fill();
     c.save();c.clip();
-    const whiten=1-smooth((b-.11)/.52);
-    if(whiten>0){
-      const bottom=c.createLinearGradient(0,0,.09,depth);
-      bottom.addColorStop(0,'#fff9f0');bottom.addColorStop(.68,'#fffaf1');bottom.addColorStop(1,'#e9dcdf');
-      c.fillStyle=bottom;c.globalAlpha*=whiten;c.fillRect(-1,-.1,2,1);
-      for(let i=-2;i<=2;i++){
-        const u=(i+.08)*.355;
-        const toothX=hw*u;
-        const lean=.068*(1-Math.abs(u))+.08*r.yaw+.035*u;
-        line(c,toothX+.036,-.09,toothX-lean*.24,.28,toothX-lean,.61,'#644d58',.009);
-      }
+    // The rounded flame seen through the gel drifts independently of the shell.
+    const coreX=.055*Math.sin(r.time*2.1)-.085*Math.sin(r.yaw),coreY=.56+.026*Math.cos(r.time*2.7);
+    c.save();c.translate(coreX,coreY);c.scale(1.02,.73);
+    const glow=radial(c,0,0,.03,0,-.04,.88,[[0,'#ffe69c'],[.38,'rgba(255,203,75,.96)'],
+      [.69,'rgba(255,185,63,.52)'],[1,'rgba(255,154,53,0)']]);
+    oval(c,0,0,.91,.91,0,glow);
+    c.beginPath();c.moveTo(-.37,.34);
+    c.bezierCurveTo(-.54,.05,-.21,-.16,-.18,-.44);
+    c.quadraticCurveTo(-.035,-.32,-.10,-.13);c.quadraticCurveTo(.12,-.25,.14,-.53);
+    c.bezierCurveTo(.41,-.25,.47,.04,.29,.29);c.quadraticCurveTo(.02,.47,-.37,.34);c.closePath();
+    c.fillStyle=linear(c,0,-.54,0,.38,[[0,'rgba(255,246,163,.37)'],[.60,'rgba(255,240,145,.78)'],[1,'rgba(255,232,140,.18)']]);c.fill();
+    c.restore();
+    // Refraction gathers at the lower edge; the pupil and mouth are inked afterwards.
+    c.beginPath();c.moveTo(-.94,.51);c.bezierCurveTo(-.72,.92,.24,.94,.90,.53);
+    c.bezierCurveTo(.66,1.17,-.69,1.17,-.94,.51);c.closePath();
+    c.fillStyle=linear(c,0,.52,0,.94,[[0,'rgba(255,204,111,.04)'],[.68,'rgba(255,196,102,.67)'],[1,'rgba(245,116,66,.06)']]);c.fill();
+    const spec=linear(c,-.57,-.34,-.43,-.09,[[0,'#fff5d0'],[.42,'#ffedc2'],[1,'rgba(255,230,183,.36)']]);
+    c.beginPath();c.moveTo(-.67,-.028);
+    c.bezierCurveTo(-.69,-.125,-.55,-.275,-.40,-.334);
+    c.bezierCurveTo(-.29,-.377,-.255,-.345,-.281,-.287);
+    c.bezierCurveTo(-.293,-.233,-.427,-.170,-.514,-.084);
+    c.bezierCurveTo(-.585,-.008,-.645,.029,-.67,-.028);c.closePath();c.fillStyle=spec;c.fill();
+    oval(c,-.733,.066,.036,.065,.42,'rgba(255,242,197,.76)');
+    c.beginPath();c.moveTo(.558,-.262);c.bezierCurveTo(.752,-.084,.896,.121,.89,.34);
+    c.strokeStyle='rgba(255,221,159,.46)';c.lineWidth=.021;c.stroke();
+    const pores=[[-.70,.48,.036],[.60,.58,.047],[-.56,.60,.019],[.70,.38,.018],[.36,.70,.021]];
+    for(const [x,y,z] of pores){
+      const px=x+.063*Math.sin(r.yaw)*Math.abs(x),py=y+.012*Math.sin(r.time*2.8+x*9);
+      oval(c,px,py,z,z*1.12,0,'rgba(242,141,63,.28)');
+      oval(c,px-z*.28,py-z*.37,z*.42,z*.28,-.33,'rgba(255,245,173,.82)');
     }
     c.restore();
-    if(b>.36){
-      c.save();c.globalAlpha*=smooth((b-.36)/.43);lips();c.clip();
-      ellipse(c,.012,.144,.092,.053,-.14,'#e17383');
-      c.restore();
+    silhouette(c,r);c.lineWidth=.012;c.strokeStyle='rgba(147,67,51,.80)';c.stroke();
+  }
+
+  // Features wrap around the curved front. The far eye naturally slips behind
+  // the contour in profile. The same projection feeds the projectile emitter.
+  function project(r,longitude,y) {
+    const a=longitude+r.yaw;
+    return {x:.86*Math.sin(a),y:y+.035*(1-Math.cos(a)),depth:Math.cos(a)};
+  }
+  function mouthPoint(r){return project(r,0,.242+.025*r.crouch-.023*r.breath+.018*r.lookY)}
+  function mouth(p={}) {
+    const r=poseOf(p),q=mouthPoint(r);
+    return {x:q.x*r.sx,y:q.y*r.sy+r.floorShift};
+  }
+  function face(c,r) {
+    for(const s of [-1,1]){
+      const cheek=project(r,s*.733,.230);
+      if(cheek.depth>.015){
+        c.save();c.translate(cheek.x,cheek.y);c.scale(.157*Math.max(.20,cheek.depth),.076);
+        const blush=radial(c,0,0,0,0,0,1,[[0,'rgba(203,75,64,.55)'],[.52,'rgba(227,97,69,.37)'],[1,'rgba(241,124,84,0)']]);
+        oval(c,0,0,1,1,0,blush);c.restore();
+      }
+      const p=project(r,s*.424,.051+.018*r.lookY);
+      if(p.depth<.055)continue;
+      const open=1-r.blink,w=.089*Math.sqrt(p.depth),h=.109*(1+.085*r.breath);
+      if(open<.18){
+        c.beginPath();c.moveTo(p.x-w,p.y+.005);c.quadraticCurveTo(p.x,p.y+.043,p.x+w,p.y-.004);
+        c.lineCap='round';c.lineWidth=.026;c.strokeStyle='#683b32';c.stroke();continue;
+      }
+      const cx=p.x+.020*r.lookX,cy=p.y+.017*r.lookY;
+      const color=linear(c,cx,cy-h,cx,cy+h,[[0,'#281d28'],[.62,'#45282b'],[1,'#855136']]);
+      oval(c,cx,cy,w,h*open,-.05*s,color);
+      oval(c,cx-w*.26,cy-h*.35*open,w*.32,h*.235*open,-.15,'#fff6de');
+      oval(c,cx+w*.35,cy+h*.45*open,w*.13,h*.10*open,0,'#edb77f');
+    }
+    const p=mouthPoint(r);
+    if(p.depth<.015)return;
+    c.save();c.translate(p.x,p.y);c.scale(Math.max(.24,p.depth),1);
+    if(r.breath>.38){
+      const nx=.048+r.breath*.060,ny=.040+r.breath*.061;
+      oval(c,0,0,nx,ny,0,'#713d32');oval(c,0,-.009,nx*.80,ny*.74,0,'#512e2c');
+      oval(c,.005,ny*.52,nx*.60,ny*.22,0,'#da8b6c');
+    }else{
+      const w=.056+.044*r.grin;
+      c.beginPath();c.moveTo(-w,-.014);c.bezierCurveTo(-w*.67,.046,w*.59,.052,w,-.015);
+      c.lineCap='round';c.lineWidth=.027;c.strokeStyle='#754231';c.stroke();
     }
     c.restore();
   }
-  function draw(c,p={}){
-    const r=rig(p),f=expression(r);
-    c.save();c.lineJoin='round';c.lineCap='round';
-    c.translate(0,r.squat*.125);c.transform(r.side*r.fx,0,r.side*r.tiltBody,r.fy,0,0);
-    quills(c,r);arm(c,r,1);arm(c,r,-1);foot(c,r,1);foot(c,r,-1);
-    coat(c,r);
-    if(r.back<.91){
-      c.save();torso(c,r);c.clip();c.globalAlpha*=1-smooth((r.back-.36)/.55);
-      eye(c,r,f,1);eye(c,r,f,-1);
-      const nX=f.tx+.024+r.yaw*.022,nY=f.ty+.013+f.jaw*.39;
-      line(c,nX-.023,nY+.032,nX-.006,nY+.014,nX-.001,nY-.002,'#4e354b',.008);
-      line(c,nX+.006,nY+.006,nX+.014,nY+.023,nX+.028,nY+.032,'#4e354b',.007);
-      grin(c,r,f);c.restore();
-    }
-    c.restore();
+  function draw(c,p={}) {
+    const r=poseOf(p);
+    c.save();c.translate(0,r.floorShift);c.scale(r.sx,r.sy);c.lineJoin='round';c.lineCap='round';
+    flame(c,r);gel(c,r);face(c,r);c.restore();
   }
   globalThis.InkPuppet=Object.freeze({draw,mouth});
 })();

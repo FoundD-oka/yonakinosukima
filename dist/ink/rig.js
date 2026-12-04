@@ -1,340 +1,285 @@
-/* Realtime, closed-surface character rig. The contour, eyes, teeth, limbs, and
-   emission point share one model space. Nothing in this rig samples a film frame. */
+// The gel, eyes and mouth live on a closed three-dimensional surface.
+// The flame is a small volume integrated front-to-back above its wick.
 (() => {
   'use strict';
-  const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
-  const sat=(p,k,a=0,b=1)=>clamp(Number.isFinite(p[k])?p[k]:0,a,b);
-  const lerp=(a,b,t)=>a+(b-a)*t;
-  const smin=(a,b,k)=>Math.min(a,b)-Math.max(k-Math.abs(a-b),0)**2/(4*k);
-  const angle=Math.PI*2,extent=1.35;
-  const pigmentCode=hex=>[1,3,5].map(k=>parseInt(hex.slice(k,k+2),16)/255);
+  const extent = 1.57;
+  const pi = Math.PI;
+  const clamp = (x, low = 0, high = 1) => Math.max(low, Math.min(high, x));
+  const input = (p, key) => Number.isFinite(p[key]) ? p[key] : 0;
 
-  // A tapered capsule with a fixed anisotropic cross section. Wide roots are
-  // united with the skull so the pointed ears do not look glued onto a ball.
-  function thorn(ax,ay,az,bx,by,bz,r0,r1,flat=1){
-    az*=flat;bz*=flat;const dx=bx-ax,dy=by-ay,dz=bz-az,L=Math.hypot(dx,dy,dz);
-    const ux=dx/L,uy=dy/L,uz=dz/L,dr=r0-r1,ratio=dr/Math.sqrt(Math.max(.0001,L*L-dr*dr));
-    return (x,y,z)=>{
-      x-=ax;y-=ay;z=z*flat-az;const h=x*ux+y*uy+z*uz;
-      const radial=Math.sqrt(Math.max(0,x*x+y*y+z*z-h*h));
-      const t=clamp((h-radial*ratio)/L),k=h-L*t;
-      return Math.sqrt(radial*radial+k*k)-lerp(r0,r1,t);
-    };
+  function surface(lon, lat, offset = 0) {
+    const h = Math.sin(lat), ring = Math.pow(Math.max(0, Math.cos(lat)), .86);
+    const foot = Math.pow((1 - h) * .5, 2);
+    const lobes = 1 + .039 * foot * Math.cos(3 * lon + .74);
+    const width = (.862 - .235 * h) * ring * lobes;
+    const top = Math.pow((h + 1) * .5, 3);
+    return [
+      (width + offset * ring) * Math.sin(lon) + .052 * top,
+      -.145 + .769 * h + offset * h,
+      (.845 * width + offset * ring) * Math.cos(lon) - .032 * top
+    ];
   }
-  const baseY=-.045,ry=.70,rz=.571,bz=.006;
-  function rx(lat){return .694*(1-.075*lat)}
-  function skull(x,y,z){
-    const lat=(y-baseY)/ry,xx=x/rx(lat),zz=(z-bz)/rz;
-    return (Math.sqrt(lat*lat+xx*xx+zz*zz)-1)*.604;
-  }
-  function wholeSkull(){
-    const protrusions=[];
-    for(const s of [-1,1]){
-      protrusions.push(thorn(s*.398,.273,.019,s*.732,.809,.020,.268,.011,1.46));
-      protrusions.push(thorn(s*.485,.122,-.235,s*.831,.364,-.353,.137,.006,1.02));
-      protrusions.push(thorn(s*.494,-.013,-.270,s*.823,.097,-.453,.148,.006,1.04));
-      protrusions.push(thorn(s*.422,-.105,-.314,s*.677,-.152,-.643,.108,.007));
-    }
-    protrusions.push(thorn(-.041,.363,-.085,-.012,.930,-.171,.239,.011,1.14));
-    protrusions.push(thorn(-.239,.377,-.105,-.285,.771,-.192,.138,.007));
-    protrusions.push(thorn(.148,.378,-.106,.219,.739,-.210,.135,.007));
-    protrusions.push(thorn(.018,.387,-.323,.011,.758,-.513,.185,.008));
-    protrusions.push(thorn(.012,.150,-.411,.012,.419,-.755,.160,.008));
-    protrusions.push(thorn(.000,-.121,-.444,.000,-.022,-.819,.126,.008));
-    return (x,y,z)=>{
-      let d=skull(x,y,z);
-      for(let i=0;i<protrusions.length;i++)d=smin(d,protrusions[i](x,y,z),.079);
-      return d;
-    };
-  }
-  // March a tetrahedral subdivision once, at construction. Edge sharing and
-  // analytic-field gradients keep the contour smooth, including on the crown.
-  function volume(T,min,max,sub,field){
-    const [nx,ny,nz]=sub,w=nx+1,hh=ny+1,layer=w*hh,N=layer*(nz+1);
-    const pos=new Float32Array(N*3),val=new Float32Array(N);
-    for(let z=0;z<=nz;z++)for(let y=0;y<=ny;y++)for(let x=0;x<=nx;x++){
-      const i=x+y*w+z*layer,px=lerp(min[0],max[0],x/nx),py=lerp(min[1],max[1],y/ny),pz=lerp(min[2],max[2],z/nz);
-      pos.set([px,py,pz],i*3);val[i]=field(px,py,pz);
-    }
-    const vertices=[],normals=[],indices=[],edges=new Map();
-    function vertex(a,b){
-      const low=Math.min(a,b),high=Math.max(a,b),key=low*N+high;
-      if(edges.has(key))return edges.get(key);
-      const t=val[a]/(val[a]-val[b]),i=a*3,j=b*3,x=lerp(pos[i],pos[j],t),y=lerp(pos[i+1],pos[j+1],t),z=lerp(pos[i+2],pos[j+2],t),ep=.0019;
-      const X=field(x+ep,y,z)-field(x-ep,y,z),Y=field(x,y+ep,z)-field(x,y-ep,z),Z=field(x,y,z+ep)-field(x,y,z-ep);
-      const length=Math.hypot(X,Y,Z)||1,k=vertices.length/3;
-      vertices.push(x,y,z);normals.push(X/length,Y/length,Z/length);edges.set(key,k);return k;
-    }
-    function triangle(a,b,c){
-      const aa=a*3,bb=b*3,cc=c*3;
-      const x=vertices[bb]-vertices[aa],y=vertices[bb+1]-vertices[aa+1],z=vertices[bb+2]-vertices[aa+2];
-      const u=vertices[cc]-vertices[aa],v=vertices[cc+1]-vertices[aa+1],wz=vertices[cc+2]-vertices[aa+2];
-      if((y*wz-z*v)*normals[aa]+(z*u-x*wz)*normals[aa+1]+(x*v-y*u)*normals[aa+2]>=0)indices.push(a,b,c);else indices.push(a,c,b);
-    }
-    const corners=[0,1,w,w+1,layer,layer+1,layer+w,layer+w+1];
-    const parts=[[0,1,3,7],[0,3,2,7],[0,2,6,7],[0,6,4,7],[0,4,5,7],[0,5,1,7]];
-    for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
-      const i=x+y*w+z*layer;const start=val[i]<0;
-      if(corners.every(o=>(val[i+o]<0)===start))continue;
-      for(const tet of parts){
-        const inside=[],outside=[];
-        for(const k of tet){const j=i+corners[k];(val[j]<0?inside:outside).push(j)}
-        if(!inside.length||!outside.length)continue;
-        if(inside.length===1||outside.length===1){
-          const one=inside.length===1?inside:outside,many=one===inside?outside:inside;
-          triangle(...many.map(j=>vertex(one[0],j)));
-        }else{
-          const a=vertex(inside[0],outside[0]),b=vertex(inside[0],outside[1]),c=vertex(inside[1],outside[1]),d=vertex(inside[1],outside[0]);
-          triangle(a,b,c);triangle(a,c,d);
+
+  function shellGeometry(T) {
+    const cols = 80, rows = 48, pos = [], normals = [], index = [];
+    const tangent = new T.Vector3(), up = new T.Vector3();
+    for (let j = 0; j <= rows; j++) {
+      const lat = pi * (j / rows - .5);
+      for (let i = 0; i <= cols; i++) {
+        const lon = 2 * pi * i / cols;
+        pos.push(...surface(lon, lat));
+        if (j === 0 || j === rows) normals.push(0, j ? 1 : -1, 0);
+        else {
+          const a = surface(lon + .002, lat), b = surface(lon - .002, lat);
+          const c = surface(lon, lat + .002), d = surface(lon, lat - .002);
+          tangent.set(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
+          up.set(c[0]-d[0], c[1]-d[1], c[2]-d[2]);
+          tangent.cross(up).normalize().toArray(normals, normals.length);
+        }
+        if (i < cols && j < rows) {
+          const k = j * (cols + 1) + i;
+          if (j > 0) index.push(k, k + 1, k + cols + 1);
+          if (j < rows - 1) index.push(k + 1, k + cols + 2, k + cols + 1);
         }
       }
     }
-    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(vertices,3));g.setAttribute('normal',new T.Float32BufferAttribute(normals,3));g.setIndex(indices);g.computeBoundingSphere();return g;
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new T.Float32BufferAttribute(normals, 3));
+    geo.setIndex(index);
+    return geo;
   }
 
-  // Inflated cheeks are a deformation of the skull. Face paint, contour and
-  // the physical emission socket follow exactly the same displacement.
-  const cheekFormula=`
-    uniform float inflate;
-    vec3 inflateCheeks(vec3 p){
-      float d=(p.y+.17)*3.7;float w=inflate/(1.+d*d);
-      p.x*=1.+.172*w;p.z*=1.+.116*w;p.y-=.035*w;return p;
+  const gelVertex = `
+    varying vec3 nView; varying vec3 place; varying vec3 eyePlace;
+    void main() {
+      place = position; nView = normalMatrix * normal;
+      vec4 mv = modelViewMatrix * vec4(position, 1.); eyePlace = mv.xyz;
+      gl_Position = projectionMatrix * mv;
     }`;
-  const facialVisibility=`
-    varying float facing;
-    void faceNormal(){vec3 n=normalize(vec3(position.x/.482,(position.y+.045)/.49,(position.z-.006)/.326));
-      facing=normalize(normalMatrix*n).z;}
+  const gelFragment = `
+    varying vec3 nView; varying vec3 place; varying vec3 eyePlace;
+    uniform float clock; uniform float warmth;
+    float gaussian(vec2 p,vec2 r){return exp(-dot(p/r,p/r));}
+    float bubble(vec2 p, vec2 centre, float radius){
+      vec2 d = (p-centre)/radius; float dist = length(d);
+      float rim = exp(-pow((dist-.85)*4.4,2.));
+      float pinpoint=gaussian(d-vec2(-.28,.43),vec2(.33));
+      return rim*(.24+.20*max(0.,-d.y)) + .62*pinpoint;
+    }
+    void main() {
+      vec3 n=normalize(nView);
+      float depth=clamp(n.z,0.,1.);
+      vec2 p=eyePlace.xy;
+      float diffuse=clamp(dot(n, normalize(vec3(-.55,.73,.55))),-1.,1.);
+      float edge=pow(1.-depth,1.22);
+      vec3 col=mix(vec3(.89,.276,.155),vec3(1.,.69,.36),.55+.43*diffuse);
+      vec2 glass = p + n.xy*.20;
+      float core=gaussian(glass-vec2(.038*sin(clock*1.95),-.36),vec2(.61,.42));
+      float tongue=gaussian(glass-vec2(.07+.09*sin(4.*glass.y-clock*2.),-.18),vec2(.24,.39));
+      col=mix(col,vec3(1.,.872,.393),min(.96,.81*core+.34*tongue+.13*warmth));
+      // Inside the belly, refraction softens two tips of the molten ember.
+      float level=(glass.y+.82)/.64;
+      float flameX=.048*sin(clock*1.76+level*3.)+.05*level;
+      float w=.33*pow(max(0.,1.-abs(2.*level-1.)),.50)*(1.-.53*clamp(level,0.,1.));
+      float inner=(1.-smoothstep(w*.44,w+.072,abs(glass.x-flameX)))*smoothstep(.02,.21,level)*(1.-smoothstep(.76,1.,level));
+      float split=gaussian(glass-vec2(-.144+.025*sin(clock*2.3),-.46),vec2(.125,.20));
+      col=mix(col,vec3(1.,.905,.515),(.46*inner+.20*split)*depth);
+      float wickLight=gaussian(p-vec2(.035,.495),vec2(.27,.22));
+      col=mix(col,vec3(1.,.793,.396),wickLight*.58);
+      col=mix(col,vec3(.72,.20,.143),edge*.69);
+      float footlight=exp(-pow((n.y+.82)*5.4,2.))*(1.-smoothstep(.01,.54,n.y));
+      col += vec3(.145,.177,.03)*footlight*(.28+.72*depth);
+      // A rectangular studio reflection changes curvature with the gel's normal.
+      vec2 d=n.xy-vec2(-.48,.57);
+      vec2 sw=vec2(d.x*.78+d.y*.625,-d.x*.625+d.y*.78);
+      float strip=exp(-pow(abs(sw.x)/.105,3.4)-pow(abs(sw.y)/.285,3.0))*smoothstep(.23,.50,depth);
+      float halo=gaussian(sw,vec2(.24,.37))*.18;
+      float glint=gaussian(n.xy-vec2(-.73,.21),vec2(.047,.08))*.72;
+      float rim=gaussian(n.xy-vec2(.77,.27),vec2(.094,.24))*.37;
+      col=mix(col,vec3(1.,.97,.818),clamp(strip*.91+halo+glint+rim,0.,1.));
+      // The cheek pigments turn with the face; the small air inclusions are
+      // optically offset from the shell by the surface normal.
+      float flush=gaussian(vec2(abs(place.x)-.55,place.y+.29),vec2(.145,.072))*smoothstep(.30,.51,place.z);
+      col=mix(col,vec3(.99,.33,.277),flush*.73);
+      vec2 q=vec2(place.x,place.y)+n.xy*.105;
+      float bubbles=bubble(q,vec2(-.53,-.42),.045)+bubble(q,vec2(.58,.035),.038)
+            +bubble(q,vec2(.46,-.515),.030)+bubble(q,vec2(-.46,.12),.023);
+      col=mix(col,vec3(1.,.9,.57),clamp(bubbles*depth*.73,0.,.8));
+      gl_FragColor=vec4(col,.974-.12*edge);
+    }`;
+
+  const plumeVertex = `
+    varying vec2 at;
+    void main(){at=position.xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
   `;
-  const faceVertex=`${cheekFormula}${facialVisibility}
-    varying vec2 at;void main(){at=uv;faceNormal();gl_Position=projectionMatrix*modelViewMatrix*vec4(inflateCheeks(position),1.);}
-  `;
-  function swollen(p,b){
-    const d=(p[1]+.17)*3.7,w=b/(1+d*d);return [p[0]*(1+.172*w),p[1]-.035*w,p[2]*(1+.116*w)];
-  }
-  const bodyVertex=`${cheekFormula}
-    varying vec3 nEye; varying vec3 objectP;
-    void main(){objectP=position;nEye=normalize(normalMatrix*normal);
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(inflateCheeks(position),1.);}
-  `;
-  const bodyFragment=`
-    uniform vec3 inkPigment; uniform float heat; uniform float charge;
-    varying vec3 nEye; varying vec3 objectP;
+  const plumeFragment = `
+    varying vec2 at; uniform float clock, lean, lift, warmth;
     void main(){
-      vec3 n=normalize(nEye);float key=dot(n,normalize(vec3(-.52,.79,.64)));
-      float wrap=.854+.114*key+.082*smoothstep(-.23,.07,key)+.013*max(0.,n.y);
-      float fibre=sin(objectP.x*113.+objectP.y*10.+sin(objectP.z*12.+objectP.y*9.)*3.);
-      float brush=.005*fibre*max(0.,abs(n.x)-.38);
-      vec3 rim=vec3(.10,.031,.026)*heat*(1.-smoothstep(.22,.91,n.z))+
-               vec3(.037,.016,.063)*charge*.5*(1.-n.z);
-      gl_FragColor=vec4(inkPigment*wrap+brush+rim,1.);
+      float height=.79+lift+.14*warmth+.037*sin(5.6*clock)+.017*sin(10.7*clock+.8);
+      float u=(at.y-.45)/height;
+      if(u<0.||u>1.01)discard;
+      float bend=lean*u*u + .105*u*u + .077*u*sin(5.4*u-3.9*clock+.3)
+                       +.034*u*sin(9.8*u-6.*clock);
+      float width=(.13+.16*sin(3.14*pow(u,.68)))*pow(max(0.,1.-u),.66);
+      float sideU=(u-.07)/(.60+.09*sin(3.3*clock));
+      float sideWidth=.12*pow(max(0.,1.-sideU),.88);
+      float sideX=bend+.105+.18*sideU+.035*sin(sideU*5.-clock*4.);
+      float light=0.,alpha=0.;
+      for(int i=0;i<17;i++){
+        float z=(float(i)+.5)/17.*.60-.30;
+        float radial=length(vec2(at.x-bend,z*1.16));
+        float tongue=(1.-smoothstep(width*.10,width,radial));
+        float little=1.-smoothstep(sideWidth*.10,max(.002,sideWidth),length(vec2(at.x-sideX,z*1.14+.035)));
+        little*=smoothstep(.01,.17,sideU)*(1.-smoothstep(.86,1.,sideU));
+        float density=max(tongue,little*.91);
+        float optical=1.-exp(-.39*density);
+        light+=(1.-alpha)*optical*(density*.74+(1.-u)*.30);
+        alpha+=(1.-alpha)*optical;
+      }
+      if(alpha<.005)discard;
+      float temp=light/max(alpha,.001);
+      vec3 color=mix(vec3(.996,.28,.08),vec3(1.,.654,.115),smoothstep(.19,.56,temp));
+      color=mix(color,vec3(1.,.958,.653),smoothstep(.54,.88,temp+.045*warmth));
+      gl_FragColor=vec4(color,alpha);
     }`;
-  function shaded(T,hex){
-    return new T.ShaderMaterial({uniforms:{inkPigment:{value:new T.Vector3(...pigmentCode(hex))},heat:{value:0},charge:{value:0},inflate:{value:0}},vertexShader:bodyVertex,fragmentShader:bodyFragment});
-  }
-  function outline(T,thickness){
-    return new T.ShaderMaterial({side:T.BackSide,uniforms:{weight:{value:thickness},inflate:{value:0}},
-      vertexShader:`${cheekFormula} uniform float weight;void main(){vec3 n=normalize(normal);float variation=.93+.095*sin(position.y*9.+position.x*5.);gl_Position=projectionMatrix*modelViewMatrix*vec4(inflateCheeks(position+n*weight*variation),1.);}`,
-      fragmentShader:`void main(){gl_FragColor=vec4(.19,.085,.172,1.);}`});
-  }
-  function solid(T,parent,geo,material,edge){
-    const mesh=new T.Mesh(geo,material);const contour=new T.Mesh(geo,edge);parent.add(contour,mesh);return mesh;
-  }
-  // Facial patches ride the ellipsoid. At a turn they recede in perspective,
-  // wrap onto the side and eventually pass behind the opaque silhouette.
-  function surface(lon,lat,offset){
-    const sin=Math.sin(lat),cos=Math.cos(lat),px=rx(sin)*cos*Math.sin(lon),py=baseY+ry*sin,pz=bz+rz*cos*Math.cos(lon);
-    return [px+(px/.694)*offset,py+sin*offset,pz+(pz/.571)*offset];
-  }
-  function sheet(T,columns,rows,paint){
-    const positions=new Float32Array((columns+1)*(rows+1)*3),a=[],uv=[];
-    for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++){uv.push(i/columns,j/rows);if(i<columns&&j<rows){let l=i+j*(columns+1);a.push(l,l+1,l+columns+2,l,l+columns+2,l+columns+1)}}
-    const g=new T.BufferGeometry(),attr=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
-    g.setAttribute('position',attr);g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(a);
-    const mesh=new T.Mesh(g,paint);mesh.frustumCulled=false;
-    return {mesh,update(fn){
-      let k=0;for(let j=0;j<=rows;j++)for(let i=0;i<=columns;i++){
-        const v=fn(i/columns,j/rows);positions[k++]=v[0];positions[k++]=v[1];positions[k++]=v[2];
-      }
-      attr.needsUpdate=true;
-    }};
-  }
-  function flat(T,hex){
-    return new T.ShaderMaterial({side:T.DoubleSide,uniforms:{tone:{value:new T.Vector3(...pigmentCode(hex))},inflate:{value:0}},
-      vertexShader:faceVertex,
-      fragmentShader:`uniform vec3 tone;varying vec2 at;varying float facing;void main(){
-        if(facing<.13)discard;vec3 rim=mix(vec3(.20,.095,.176),tone,smoothstep(.143,.254,facing));
-        gl_FragColor=vec4(rim*(.976+.04*at.y),1.);}`});
-  }
-  function disk(s,u,v,sw,sh,rot,offset){
-    // Equal-angle samples avoid a square edge in the moving eyelids.
-    const theta=u*angle,dx=Math.cos(theta)*v*sw,dy=Math.sin(theta)*v*sh;
-    return surface(s[0]+dx*Math.cos(rot)-dy*Math.sin(rot),s[1]+dx*Math.sin(rot)+dy*Math.cos(rot),offset);
-  }
-  function makeEye(T,model,sign,black,red){
-    const rim=sheet(T,38,4,black),iris=sheet(T,38,5,red),pupil=sheet(T,18,2,black),lid=sheet(T,27,1,black);
-    model.add(rim.mesh,iris.mesh,pupil.mesh,lid.mesh);
-    return function poseEye(p){
-      const shut=clamp(p.blink+.042*p.effort+.02*p.blow);
-      const opt=Math.abs(Math.sin(p.yaw)),center=[sign*.504+p.lx*.026,.255-p.ly*.027];
-      const facing=Math.acos(Math.cos(p.yaw+center[0]));
-      const visible=facing<1.59;
-      for(const patch of [rim,iris,pupil,lid])patch.mesh.visible=visible;
-      if(!visible)return;
-      const narrow=clamp((facing-1.20)/.39),width=(1-.64*narrow*narrow*(3-2*narrow));
-      const w=.398*(1+.036*opt)*width,h=(.347+.032*p.grin+.014*p.effort)*Math.max(.025,1-shut*.975);
-      const focus=.155+.245*p.effort+.134*p.charge+.072*p.grin;
-      const tilt=sign*(.091+.19*p.effort+.062*p.charge);
-      function outlinePoint(theta,v,sw,sh,offset){
-        const xx=Math.cos(theta),yy=Math.sin(theta),outer=xx*sign;
-        // The inner edge of the upper lid sits lower than the outer corner.
-        // Retain the round lower eye, particularly when peeking.
-        const upper=Math.max(0,yy);
-        const dx=xx*v*sw;
-        const dy=(yy-focus*upper*(.63-.46*outer)+Math.max(0,outer)*.063)*v*sh;
-        return surface(center[0]+dx*Math.cos(tilt)-dy*Math.sin(tilt),center[1]+dx*Math.sin(tilt)+dy*Math.cos(tilt),offset);
-      }
-      rim.update((u,v)=>outlinePoint(u*angle,v,w+.028,h+.021,.011));
-      iris.update((u,v)=>outlinePoint(u*angle,v,w,h,.018));
-      lid.update((u,v)=>{
-        const t=lerp(.055,.947,u)*Math.PI;
-        const taper=Math.pow(Math.sin(Math.PI*u),.7);
-        const heavy=(.038+.068*p.effort+.039*p.charge)*taper;
-        return outlinePoint(t,.998+(v-.5)*heavy,w,h,.025);
-      });
-      pupil.mesh.visible=shut<.89&&facing<1.48;
-      if(pupil.mesh.visible){
-        const aim=[center[0]+p.lx*.117,center[1]-p.ly*.097*(1-shut)];
-        pupil.update((u,v)=>disk(aim,u,v,.037*width,.039*(1-.75*shut),0,.034));
-      }
-    };
-  }
-  function mouthBasis(p){
-    const b=p.blow*p.blow*(3-2*p.blow),wide=.886+.11*p.grin-.09*p.effort;
-    return {b,wide:lerp(wide,.177,b),center:.032*p.lx+.055*p.blow*Math.sign(p.yaw),up:lerp(.031,-.224,b),chin:lerp(.64+.17*p.grin,.19,b)};
-  }
-  function mouthAngles(f,u,v){
-    const x=u*2-1,arch=Math.max(0,1-x*x),smileTop=f.up-.207*arch,smileLow=f.up-f.chin*Math.pow(arch,.67);
-    const peak=Math.sqrt(arch);
-    const hi=lerp(smileTop,f.up+.143*peak,f.b),lo=lerp(smileLow,f.up-.166*peak,f.b);
-    return [f.center+x*f.wide,lerp(lo,hi,v)];
-  }
-  function teethPaint(T){
-    return new T.ShaderMaterial({side:T.DoubleSide,uniforms:{blow:{value:0},inflate:{value:0}},
-      vertexShader:`${cheekFormula}${facialVisibility} varying vec2 point;void main(){point=uv;faceNormal();gl_Position=projectionMatrix*modelViewMatrix*vec4(inflateCheeks(position),1.);}`,
-      fragmentShader:`varying vec2 point;varying float facing;uniform float blow;void main(){
-        if(facing<.17)discard;
-        float u=point.x, v=point.y;
-        float bends=.034*(1.-v)*(1.-v)*sin(u*3.1+1.2)+.008*sin(v*3.14);
-        float slot=abs(fract((u+bends)*5.4+.15)-.5);
-        float line=1.-smoothstep(.011,.026,slot);
-        vec3 enamel=mix(vec3(.906,.857,.877),vec3(1.,.989,.966),.56+.42*v);
-        enamel=mix(enamel,vec3(.396,.31,.374),line*.82);
-        vec3 hollow=mix(vec3(.298,.145,.231),vec3(.858,.397,.475),1.-smoothstep(.03,.15,v));
-        vec3 surfaceInk=mix(enamel,hollow,smoothstep(.33,.78,blow));gl_FragColor=vec4(mix(vec3(.20,.095,.176),surfaceInk,smoothstep(.18,.27,facing)),1.);
+
+  const enamelVertex = `
+    varying vec3 n; void main(){n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+  `;
+  function eyeMaterial(T) {
+    return new T.ShaderMaterial({vertexShader:enamelVertex,fragmentShader:`
+      varying vec3 n;void main(){
+        vec3 v=normalize(n);
+        float iris=pow(max(0.,-v.y),1.8);
+        vec3 c=mix(vec3(.153,.072,.09),vec3(.535,.224,.135),iris*.89);
+        gl_FragColor=vec4(c,1.);
       }`});
   }
-  function makeMouth(T,model,ink){
-    const base=sheet(T,38,6,ink),coat=teethPaint(T),teeth=sheet(T,38,6,coat);
-    model.add(base.mesh,teeth.mesh);
-    return function poseMouth(p){
-      const f=mouthBasis(p);coat.uniforms.blow.value=f.b;coat.uniforms.inflate.value=p.blow;
-      base.update((u,v)=>{const a=mouthAngles(f,u,v);return surface(a[0],a[1],.014)});
-      teeth.update((u,v)=>{
-        const a=mouthAngles(f,.018+.964*u,.053+.888*v);return surface(a[0],a[1],.021);
-      });
+  function flat(T, r, g, b) {
+    return new T.ShaderMaterial({side:T.DoubleSide, vertexShader:`void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader:`void main(){gl_FragColor=vec4(${r},${g},${b},1.);}`});
+  }
+  function mouthShape(p, u, v, offset) {
+    const x=2*u-1, round=Math.sqrt(Math.max(0,1-x*x)), b=p.blow;
+    const mid=-.182+(.085+.041*p.grin)*x*x*(1-b);
+    const span=(.029+.043*p.grin+.147*b)*round;
+    return surface(x*(.169+.038*p.grin-.066*b)+.018*p.lx, mid+span*(2*v-1), offset);
+  }
+  function mouthMesh(T, group, material, tongue) {
+    const rows=5, cols=30, geo=new T.BufferGeometry(), indices=[];
+    const pos=new T.BufferAttribute(new Float32Array((rows+1)*(cols+1)*3),3).setUsage(T.DynamicDrawUsage);
+    for(let j=0;j<rows;j++)for(let i=0;i<cols;i++){
+      const k=j*(cols+1)+i;
+      indices.push(k,k+1,k+cols+2,k,k+cols+2,k+cols+1);
+    }
+    geo.setAttribute('position',pos);geo.setIndex(indices);
+    const mesh=new T.Mesh(geo,material);mesh.name=tongue?'Lower lip':'Smile';mesh.frustumCulled=false;group.add(mesh);
+    return p=>{
+      let k=0;
+      for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
+        const u=i/cols;
+        // A small warm reflection at the bottom of the hollow mouth.
+        const v=tongue ? .096+(j/rows)*.28*Math.sin(pi*u):j/rows;
+        const a=mouthShape(p,tongue ? .16+.68*u : u,v,tongue ? .014 : .010);
+        pos.setXYZ(k++,a[0],a[1],a[2]);
+      }
+      pos.needsUpdate=true;
     };
   }
 
-  const hand0=thorn(-.025,.008,0,.265,.04,.008,.140,.137,.94);
-  const handTips=[
-    thorn(.159,.053,-.023,.464,.089,-.084,.123,.005),
-    thorn(.183,.052,.012,.486,.046,.018,.120,.006),
-    thorn(.158,.002,.033,.448,-.022,.109,.110,.007)
-  ];
-  const handField=(x,y,z)=>{let d=hand0(x,y,z);for(const f of handTips)d=smin(d,f(x,y,z),.025);return d};
-  const ankle=thorn(-.013,.064,-.016,.015,-.163,.014,.174,.125);
-  const toe=thorn(.0,-.095,.03,.046,-.277,.135,.136,.014);
-  function footField(x,y,z){return smin(ankle(x,y,z),toe(x,y,z),.058)}
-  function values(p){
-    const turn=sat(p,'turn',-1,1),back=sat(p,'back'),side=turn<0?-1:1;
-    // Quarter turns reveal the second plane of the shoulders. Back can turn
-    // through a half circle with the same local gaze and facial attachment.
-    const yaw=side*lerp(Math.abs(turn)*1.26,Math.PI,back);
-    return {yaw,turn,back,side,squat:sat(p,'crouch'),reach:sat(p,'reach'),grin:sat(p,'grin'),
-      blow:sat(p,'blow'),effort:sat(p,'effort'),phase:Number.isFinite(p.phase)?p.phase:0,
-      blink:sat(p,'blink'),heat:sat(p,'heat'),charge:sat(p,'charge'),tilt:sat(p,'tilt',-1,1),
-      lx:sat(p,'lookX',-1,1),ly:sat(p,'lookY',-1,1)};
+  function readPose(raw) {
+    const turn=clamp(input(raw,'turn'),-1,1), back=clamp(input(raw,'back'));
+    return {yaw:turn*1.00+(turn<0?-1:1)*back*(pi-Math.abs(turn)),
+      phase:input(raw,'phase'),lx:clamp(input(raw,'lookX'),-1,1),ly:clamp(input(raw,'lookY'),-1,1),
+      crouch:clamp(input(raw,'crouch')),blow:clamp(input(raw,'blow')),grin:clamp(input(raw,'grin')),
+      blink:clamp(input(raw,'blink')),effort:clamp(input(raw,'effort')),
+      heat:clamp(input(raw,'heat')*.71+input(raw,'charge')*.29),
+      vx:input(raw,'localVx'),vy:input(raw,'localVy')};
   }
-  function createWebGL(T,canvas){
-    const renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true,premultipliedAlpha:true,preserveDrawingBuffer:false,powerPreference:'low-power'});
-    renderer.setPixelRatio(1);renderer.setSize(400,400,false);renderer.setClearColor(0,0);
-    const scene=new T.Scene(),camera=new T.OrthographicCamera(-extent,extent,extent,-extent,.2,20);
-    camera.position.set(0,0,4);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
-    const model=new T.Group(),skeleton=new T.Group();scene.add(model);model.add(skeleton);
-    model.name='Gengar';skeleton.name='Spine';
-    const body=shaded(T,'#715f76'),limb=shaded(T,'#6c5872'),stroke=outline(T,.019),smallStroke=outline(T,.013);
-    const flesh=volume(T,[-.90,-.78,-.86],[.90,.98,.63],[48,45,38],wholeSkull());
-    const heart=solid(T,skeleton,flesh,body,stroke);heart.name='Skull and dorsal spines';
-    const hands=volume(T,[-.20,-.17,-.18],[.52,.20,.19],[22,15,16],handField);
-    const feet=volume(T,[-.22,-.32,-.22],[.23,.24,.22],[16,19,16],footField);
-    const limbs=[];
-    for(const sign of [-1,1]){
-      const shoulder=new T.Group(),arm=new T.Group(),hip=new T.Group(),foot=new T.Group();
-      shoulder.name=sign<0?'Left shoulder':'Right shoulder';hip.name=sign<0?'Left hip':'Right hip';
-      shoulder.position.set(sign*.516,-.027,-.035);hip.position.set(sign*.398,-.529,.005);
-      arm.scale.x=sign;foot.scale.x=sign;
-      shoulder.add(arm);hip.add(foot);skeleton.add(shoulder,hip);
-      solid(T,arm,hands,limb,smallStroke);solid(T,foot,feet,limb,smallStroke);
-      limbs.push({sign,shoulder,hip});
+  function webGL(T, canvas) {
+    const renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true,premultipliedAlpha:true,powerPreference:'low-power'});
+    renderer.setPixelRatio(1);renderer.setSize(320,320,false);renderer.setClearColor(0,0);
+    const scene=new T.Scene(), camera=new T.OrthographicCamera(-extent,extent,extent,-extent,.1,12);
+    camera.position.z=4;camera.updateMatrixWorld();
+    const model=new T.Group(), face=new T.Group();model.name='Fire slime';face.name='Amber jelly';
+    model.add(face);scene.add(model);
+    const gel=new T.ShaderMaterial({transparent:true,depthWrite:true,
+      uniforms:{clock:{value:0},warmth:{value:0}},vertexShader:gelVertex,fragmentShader:gelFragment});
+    const skin=new T.Mesh(shellGeometry(T),gel);skin.name='Gel with submerged ember';skin.renderOrder=1;face.add(skin);
+    const globe=new T.SphereGeometry(1,30,22),brown=eyeMaterial(T),ivory=flat(T,'1.0','.966','.841');
+    const makeEye=side=>{
+      const pivot=new T.Group(),lid=new T.Group();
+      pivot.name=side<0?'Left eye':'Right eye';face.add(pivot);pivot.add(lid);
+      const orb=new T.Mesh(globe,brown),spark=new T.Mesh(globe,ivory);
+      orb.scale.set(.105,.148,.063);spark.scale.set(.032,.037,.014);spark.position.set(-.032,.052,.055);
+      lid.add(orb,spark);
+      return p=>{
+        const lon=side*.445+p.lx*.049, lat=.014-p.ly*.045;
+        const facing=Math.cos(p.yaw+lon);
+        pivot.visible=facing>.06;
+        if(!pivot.visible)return;
+        const edge=clamp((facing-.06)/.30);
+        pivot.position.fromArray(surface(lon,lat,.023-.045*(1-edge)));
+        pivot.rotation.set(.17,lon,side*.055,'YXZ');
+        const open=Math.max(.070,1-.965*p.blink-.09*p.effort);
+        lid.scale.set(1+(1-open)*.13,open,.22+.78*edge);
+      };
+    };
+    const eyes=[makeEye(-1),makeEye(1)];
+    const smile=mouthMesh(T,face,flat(T,'.271','.089','.104'),false);
+    const lip=mouthMesh(T,face,flat(T,'.931','.367','.306'),true);
+    const fire=new T.ShaderMaterial({transparent:true,depthWrite:false,
+      uniforms:{clock:{value:0},warmth:{value:0},lift:{value:0},lean:{value:0}},
+      vertexShader:plumeVertex,fragmentShader:plumeFragment});
+    const fireGeo=new T.PlaneGeometry(2.55,1.4);fireGeo.translate(.035,.93,0);
+    const crown=new T.Mesh(fireGeo,fire);crown.name='Living flame';crown.renderOrder=2;model.add(crown);
+    function bodyPose(p){
+      const sy=1-.118*p.crouch+.016*Math.sin(p.phase*3.2),sx=1+.073*p.crouch+.047*p.blow;
+      model.scale.set(sx,sy,1+.069*p.blow);
+      model.position.y=.914*(sy-1);
+      face.rotation.set(.075*p.ly-.04*p.crouch,p.yaw,0,'YXZ');
     }
-    const dark=flat(T,'#382039'),red=flat(T,'#e7566d');
-    const faces=[makeEye(T,skeleton,-1,dark,red),makeEye(T,skeleton,1,dark,red),makeMouth(T,skeleton,dark)];
-    const nose=sheet(T,15,2,dark);skeleton.add(nose.mesh);
-    nose.update((u,v)=>disk([.0,.015],u,v,.014,.012,0,.019));
-    const emit=new T.Vector3();
-    function spine(p){
-      const breath=Math.sin(p.phase*3.45)*.010;
-      model.position.set(0,-p.squat*.080,0);
-      model.scale.set(1+p.squat*.074+p.blow*.045,1-p.squat*.126+breath,1+p.squat*.055+p.blow*.058);
-      skeleton.rotation.set(p.ly*.081-p.squat*.056,p.yaw,-p.tilt*.056,'YXZ');
-    }
+    let lastTime=null,lean=0,vertical=0;
     function pose(p){
-      spine(p);body.uniforms.heat.value=limb.uniforms.heat.value=p.heat;
-      body.uniforms.charge.value=limb.uniforms.charge.value=p.charge;
-      for(const mat of [body,stroke,dark,red])mat.uniforms.inflate.value=p.blow;
-      for(const l of limbs){
-        const s=l.sign,near=s*p.side,sw=p.reach*(1-p.squat*.7),bob=Math.sin(p.phase*3.3+s*.70);
-        l.shoulder.rotation.set(-.09-sw*.58,-p.yaw*.44*(1-p.back)-s*sw*.33+near*p.blow*.11,s*(.18+p.grin*.25+p.charge*.32+sw*(near>.1?.06:-.61)+bob*.037-p.squat*.19),'ZXY');
-        l.hip.rotation.set(sw*(near>0?-.72:.44)+p.squat*.17,s*p.squat*.22,s*(-.06-p.squat*.32)+sw*p.side*.16,'XYZ');
-      }
-      for(const f of faces)f(p);
+      bodyPose(p);eyes.forEach(fn=>fn(p));smile(p);lip(p);
+      gel.uniforms.clock.value=fire.uniforms.clock.value=p.phase;
+      gel.uniforms.warmth.value=fire.uniforms.warmth.value=p.heat;
+      // A first-order lag keeps the tip moving briefly after a change in velocity.
+      const dt=(lastTime===null || p.phase<lastTime) ? .2 : Math.min(.2,p.phase-lastTime);
+      if(lastTime!==null&&p.phase<lastTime){lean=0;vertical=0}
+      const response=1-Math.exp(-dt*11);
+      lean+=(-clamp(p.vx*.043,-.54,.54)-lean)*response;
+      vertical+=(clamp(p.vy*.014,-.16,.17)-vertical)*response;
+      fire.uniforms.lean.value=lean;fire.uniforms.lift.value=vertical;lastTime=p.phase;
     }
-    let lost=false;canvas.addEventListener?.('webglcontextlost',e=>{e.preventDefault();lost=true});
-    canvas.addEventListener?.('webglcontextrestored',()=>{lost=false});
-    const api={kind:'webgl',renderer,scene,camera,model,
+    const emit=new T.Vector3();let lost=false;
+    canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();lost=true});
+    canvas.addEventListener('webglcontextrestored',()=>{lost=false;lastTime=null});
+    return {kind:'webgl',renderer,scene,camera,model,
       draw(ctx,raw={}){
         if(lost){globalThis.InkPuppet.draw(ctx,raw);return}
-        const p=values(raw);pose(p);renderer.render(scene,camera);
-        ctx.drawImage(canvas,-extent,-extent,extent*2,extent*2);
+        pose(readPose(raw));renderer.render(scene,camera);ctx.drawImage(canvas,-extent,-extent,2*extent,2*extent);
       },
       mouth(raw={}){
         if(lost)return globalThis.InkPuppet.mouth(raw);
-        const p=values(raw);spine(p);const f=mouthBasis(p),a=mouthAngles(f,.5,.5);
-        emit.fromArray(swollen(surface(a[0],a[1],.036),p.blow));skeleton.localToWorld(emit);emit.project(camera);
+        const p=readPose(raw);bodyPose(p);
+        emit.fromArray(mouthShape(p,.5,.5,.032));face.localToWorld(emit);emit.project(camera);
         return {x:emit.x*extent,y:-emit.y*extent};
       },
-      dispose(){scene.traverse(obj=>{obj.geometry?.dispose();obj.material?.dispose()});renderer.dispose()}
+      dispose(){
+        const geometries=new Set(),materials=new Set();
+        scene.traverse(node=>{if(node.isMesh){geometries.add(node.geometry);materials.add(node.material)}});
+        geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());renderer.dispose();
+      }
     };
-    return api;
   }
   function create(){
-    try{
-      if(!globalThis.THREE)throw Error('Three.js unavailable');
-      return createWebGL(globalThis.THREE,document.createElement('canvas'));
-    }catch(err){
+    try{return webGL(globalThis.THREE,document.createElement('canvas'))}
+    catch(err){
       const puppet=globalThis.InkPuppet;
       if(!puppet)throw err;
-      return {kind:'canvas2d',renderer:null,scene:null,camera:null,model:null,draw:puppet.draw,mouth:puppet.mouth,reason:String(err?.message||err),dispose(){}};
+      return {kind:'canvas2d',model:null,scene:null,camera:null,renderer:null,reason:String(err),draw:puppet.draw,mouth:puppet.mouth,dispose(){}};
     }
   }
   globalThis.InkRig=Object.freeze({create});

@@ -355,6 +355,8 @@ class World{
     const blinkCycle=(t+1.21)%3.63,blink=clamp(1-Math.abs(blinkCycle-.085)/.085);
     return {visible:this.state!=='inside',x,y,angle,sx,sy,clip,pose:{lookX:d.x,lookY:d.y,turn:this.facing,
       back,blink,crouch:squeeze,reach,grin,blow,effort,phase:t,vx:a.vx/r,vy:a.vy/r,tilt:clamp(a.vx/(r*9),-1,1),
+      localVx:(a.vx*Math.cos(angle)+a.vy*Math.sin(angle))/(r*sx),
+      localVy:(a.vy*Math.cos(angle)-a.vx*Math.sin(angle))/(r*sy),
       heat:this.combo>=4?clamp((this.combo-3)*.19):0,charge:clamp((this.combo-6)*.22)}};
   }
 }
