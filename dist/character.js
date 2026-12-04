@@ -68,7 +68,7 @@ function createGelOptics(T) {
   });
   const uniforms={
     optical:{value:optical.texture},detail:{value:detail.texture},backdrop:{value:optical.texture},
-    backed:{value:0},warm:{value:0},fire:{value:0},side:{value:0},grade:{value:0},
+    backed:{value:0},warm:{value:0},fire:{value:0},side:{value:0},grade:{value:0},tint:{value:new T.Vector3(1,.62,.36)},
     field:{value:new T.Vector4(.5,.5,.1,.1)},cover:{value:new T.Vector2(1,1)}
   };
   const skin=new T.ShaderMaterial({uniforms,vertexShader:`
@@ -81,7 +81,7 @@ function createGelOptics(T) {
     }`,fragmentShader:`
     uniform sampler2D optical,detail,backdrop;
     uniform vec4 field; uniform vec2 cover;
-    uniform float backed,warm,fire,side,grade;
+    uniform float backed,warm,fire,side,grade; uniform vec3 tint;
     varying vec3 N; varying vec3 rest; varying vec2 offset;
     void main(){
       vec3 n=normalize(N);
@@ -102,13 +102,14 @@ function createGelOptics(T) {
       float meniscus=exp(-lip*lip)*smoothstep(.15,.93,n.z);
       c+=vec3(.035,.095,.077)*meniscus;
       float hot=warm*(.24+.76*n.z)*(1.-.36*max(0.,rest.y));
-      c=mix(c,vec3(c.g*1.13+.038,c.g*.81+.035,c.b*.58+.042),hot);
+      float lum=dot(c,vec3(.22,.65,.13));
+      c=mix(c,tint*(.23+.80*lum)+c*.15,hot);
       c=mix(c,vec3(.98,.51,.47),.56*subsurface.r);
       c*=1.-.38*subsurface.g;
       c=mix(c,vec3(.96,1.,.91),subsurface.b*.79);
       float facing=clamp(.34+.59*side*n.x+.23*n.z-.10*n.y,0.,1.);
       float spill=fire*facing*facing;
-      c=mix(c,vec3(1.0,.54+.27*c.g,.21+.40*c.b),spill*.87);
+      c=mix(c,tint*.88+c*.24,spill*.87);
       c+=grade*pow(1.-clamp(n.z,0.,1.),2.)*vec3(.05,.15,.18);
       gl_FragColor=vec4(c,1.);
     }`});
@@ -117,6 +118,7 @@ function createGelOptics(T) {
   function update(pose){
     const level=pose.power||0,b=pose.underlay;
     uniforms.warm.value=forms[level];uniforms.fire.value=pose.firelight||0;
+    if(pose.elementTint)uniforms.tint.value.fromArray(pose.elementTint);else uniforms.tint.value.set(1,.62,.36);
     uniforms.side.value=pose.fireSide||0;uniforms.grade.value=Math.max(0,(level-2)/3);
     if(b)uniforms.field.value.set(b.x,b.y,b.spanX,b.spanY);
     const picture=typeof window!=='undefined'&&window.sukimaGlade;
@@ -158,14 +160,15 @@ function createGelOptics(T) {
     const meniscus=Math.exp(-(((ry+.57)/.105)**2))*clamp((nz-.15)/.78);
     r+=9*meniscus;g+=24*meniscus;b+=20*meniscus;
     const warm=uniforms.warm.value*(.24+.76*nz)*(1-.36*Math.max(0,ry));
-    r+=(g*1.13+9.7-r)*warm;g+=(g*.81+8.9-g)*warm;b+=(b*.58+10.7-b)*warm;
+    const tint=uniforms.tint.value,light=.23*255+.80*(r*.22+g*.65+b*.13);
+    r+=(tint.x*light-r*.85)*warm;g+=(tint.y*light-g*.85)*warm;b+=(tint.z*light-b*.85)*warm;
     let front=clamp((rz-.10)/.35); front=front*front*(3-2*front);
     const blush=features[d]/255*.56*front,shade=1-features[d+1]/255*.38*front,glint=features[d+2]/255*.79*front;
     r=(r+(250-r)*blush)*shade;g=(g+(130-g)*blush)*shade;b=(b+(120-b)*blush)*shade;
     r+=(245-r)*glint;g+=(255-g)*glint;b+=(232-b)*glint;
     const lit=clamp(.34+.59*uniforms.side.value*nx+.23*nz-.10*ny);
     const spill=uniforms.fire.value*lit*lit*.87;
-    r+=(255-r)*spill;g+=(138+.27*g-g)*spill;b+=(54+.40*b-b)*spill;
+    r+=(224.4*tint.x-r*.76)*spill;g+=(224.4*tint.y-g*.76)*spill;b+=(224.4*tint.z-b*.76)*spill;
     const rim=uniforms.grade.value*(1-clamp(nz))**2;
     out[0]=r+13*rim;out[1]=g+38*rim;out[2]=b+46*rim;return out;
   }
