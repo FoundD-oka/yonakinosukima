@@ -229,6 +229,99 @@ THE SOFTWARE.
     c.fillStyle=color; c.fill();
   }
 
+  // In a side discharge the upper forks lift off the slit while the low
+  // channel skips along its surface. All forks share knots with their parent.
+  const fans=new Map();
+  function fanDrawing(key) {
+    const slot=Math.abs(Math.floor(key))%24;
+    if(fans.has(slot))return fans.get(slot);
+    const n=i=>noise(slot*19+i);
+    const ankle=[.13+.07*n(0),-.11-.18*n(1),.9],heel=[.41+.10*n(2),-.08,.55];
+    const elbow=[.30+.16*n(13),-.45-.36*n(3),.72],crest=[.48+.15*n(14),-.55-.46*n(4),.81];
+    const lip=[.75,-.06-.16*n(5),.49];
+    const floor=[[0,0,0],[.08,-.06,.84],ankle,[.27,-.12,.12],[.25,-.22,.48],
+      heel,[.62,-.17,.66],[.60,-.07,.08],lip,[.88,-.07,.32],[1.03,.02-n(6)*.09,0]];
+    const crown=[ankle,[.28,-.43,.52],[.26,-.30,.09],elbow,[elbow[0]-.028,elbow[1]+.13,.13],crest,
+      [crest[0]-.043,crest[1]+.15,.10],[.70,-.66-.19*n(12),.76],[.75+.16*n(16),-.86-.39*n(7),0]];
+    const outer=[heel,[.62,-.41,.55],[.60,-.22,.09],[.74,-.40,.49],
+      [.82,-.36,.10],[.91,-.46,.44],[1.08,-.55-.20*n(8),0]];
+    const far=[[elbow,[.42,-.78,.32],[.44,-.73,.10],[.50,-1.12-.26*n(9),0]],
+      [crest,[.63,-.67,.17],[.71,-.73,.28],outer[3]],
+      [lip,[.83,.09,.31],[.86,.04,.08],[.96,.15,.21],[1.12,.11,0]]];
+    function layer(lines,width) {
+      const veins=new Path2D();
+      const broken=lines.map((line,j)=>{
+        const points=[line[0]];
+        for(let i=1;i<line.length;i++){
+          const [x,y,p]=line[i-1], [X,Y,P]=line[i], grain=n(j*35+i+17)-.5;
+          points.push([x+(X-x)*.57,y+(Y-y)*.57+grain*.073,(p+P)*.52]);
+          points.push(line[i]);
+        }
+        veins.moveTo(points[0][0],points[0][1]);
+        for(const [x,y] of points.slice(1))veins.lineTo(x,y);
+        return points;
+      });
+      return {veins,edge:inkShape(broken,width*1.28),bank:inkShape(broken,width),core:inkShape(broken,width*.51)};
+    }
+    const drawing={front:layer([floor,crown,outer],.126),back:layer(far,.055),heel,crest,
+      ends:[floor.at(-1),outer.at(-1),crown.at(-1)]};
+    fans.set(slot,drawing);return drawing;
+  }
+
+  function fanLayer(c,layer,palette) {
+    c.lineJoin='bevel';c.strokeStyle=palette.aura;c.lineWidth=.035;c.stroke(layer.veins);
+    c.fillStyle=palette.edge;c.fill(layer.edge);
+    c.fillStyle=palette.body;c.fill(layer.bank);
+    c.strokeStyle=palette.edge;c.lineWidth=.006;c.stroke(layer.veins);
+    c.fillStyle=palette.core;c.fill(layer.core);
+  }
+
+  function spread(c,r,p,t,key) {
+    // A narrow leader is already visible. Both sides break out just after
+    // contact, then a second pulse lights the elevated forks at their full span.
+    for(const side of [-1,1]){
+      const k=key+(side<0?3:16),delay=noise(k)*.041;
+      const head=ramp(.15+delay,.31+delay,t),fade=1-ramp(.49+delay,.83+delay,t);
+      if(!head||!fade)continue;
+      const reach=r*(3.75+2.15*p)*(.86+.16*noise(k+1));
+      const tall=side===(key%2?1:-1);
+      const height=r*(1.48+1.22*p)*(tall?.94+.19*noise(k+2):.61+.17*noise(k+2));
+      const fan=fanDrawing(k),reveal=head*1.14;
+      c.save();c.scale(side*reach,height);c.globalAlpha*=fade;
+      // Reveal fixed branches from the impact out, without stretching the
+      // ink or moving endpoints while the branches cool.
+      const light=corona(warm);
+      const wake=ramp(.16+delay,.32+delay,t)*(1-ramp(.34,.62,t));
+      c.save();c.globalAlpha*=wake;
+      c.drawImage(light,-.04,-.19,1.03*head,.30);
+      for(const [x,y] of [fan.heel,fan.crest]){
+        const catchLight=ramp(x-.05,x+.20,reveal);
+        if(catchLight>0)c.drawImage(light,x-.16*catchLight,y-.13*catchLight,.32*catchLight,.26*catchLight);
+      }
+      c.restore();
+      // The near channel burns out first. The slanted trailing edge lets
+      // the high forks hang on after the light leaves the lower channel.
+      const spent=ramp(.48+delay,.86+delay,t);
+      c.beginPath();c.moveTo(-.025+.85*spent,-1.65);c.lineTo(reveal,-1.65);
+      c.lineTo(reveal,.4);c.lineTo(-.025+1.18*spent,.4);c.closePath();c.clip();
+      c.save();c.globalAlpha*=.48+.51*ramp(.29,.39,t);
+      fanLayer(c,fan.back,cool);c.restore();
+      fanLayer(c,fan.front,warm);
+      c.restore();
+      const flare=ramp(.27+delay,.34+delay,t)*(1-ramp(.42+delay,.61+delay,t));
+      if(flare>0){
+        c.save();c.globalAlpha*=flare;
+        for(const [x,y] of fan.ends){
+          if(x>reveal)continue;
+          const X=side*reach*x,Y=height*y;
+          splinter(c,X,Y,side*r*.36,-r*.12,r*.027,'#e8ae5a');
+          splinter(c,X-side*r*.12,Y+r*.16,side*r*.20,-r*.31,r*.025,'#fff3c0');
+        }
+        c.restore();
+      }
+    }
+  }
+
   function contact(c,r,t,seed,down) {
     const fade=1-ramp(.54,1,t), travel=1-(1-t)**3;
     if (fade <= 0) return;
@@ -283,6 +376,7 @@ THE SOFTWARE.
       glow(c,0,0,r*(.18+.48*leader),r*.14,'#ede4ff','rgba(133,111,211,.41)','rgba(119,96,185,0)');
     }
     if (t < hit) return;
+    spread(c,r,p,t,key);
     contact(c,r*(.93+.30*p),tail,seed,down);
     const first=1-ramp(.235,.37,t);
     const echo=ramp(.32,.35,t)*(1-ramp(.39,.53,t));
