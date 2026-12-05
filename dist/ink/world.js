@@ -59,6 +59,7 @@ class World{
   get home(){return P(this.width*.5,this.height*.67)}
   reset(){
     this.time=0;this.seq=0;this.gates=[];this.pairs=[];this.orbs=[];this.marks=[];this.events=[];
+    this.motionRate=1;
     this.combo=0;this.idleAge=0;this.crossed=false;this.nextExit=null;this.focus=null;this.active=null;this.aim=null;
     this.lastEntryStyle=null;this.lastExitVelocity=null;this.passages=0;this.fireHits=0;this.relays=0;
     this.actor={...this.home,vx:0,vy:0};this.facing=.1;this.spin=0;this.impact=0;this.arc=null;this.set('idle');
@@ -241,8 +242,8 @@ class World{
     }
     for(const g of this.gates)if(g.other&&g.pending.length){for(const packet of g.pending)this.emit(g.other,packet);g.pending=[]}
   }
-  step(dt){
-    const r=this.r,a=this.actor;this.age+=dt;this.time+=dt;this.impact=Math.max(0,this.impact-2.8*dt);
+  stepActor(dt,realDt){
+    const r=this.r,a=this.actor;this.age+=dt;
     this.dispatch();
     const g=this.focus;
     const aim=['windup','jump','catch','dive'].includes(this.state)?g.center:this.aim;
@@ -250,7 +251,7 @@ class World{
     if(!aim&&this.state==='idle')desired=.15*Math.sin(this.time*1.5);
     this.facing=mix(this.facing,desired,1-Math.exp(-dt*13));
     if(this.state==='idle'||this.state==='inside'){
-      const was=this.idleAge;this.idleAge+=dt;
+      const was=this.idleAge;this.idleAge+=realDt;
       if(was<5&&this.idleAge>=5)this.clearPower();
     }
     switch(this.state){
@@ -298,6 +299,20 @@ class World{
       }
       case 'land':if(this.age>.21){this.focus=null;this.aim=null;this.set('idle')}break;
     }
+  }
+  step(dt){
+    this.time+=dt;this.impact=Math.max(0,this.impact-2.8*dt);
+    // The current trip is already being served. Only count strokes waiting
+    // behind it, including a lone entrance whose exit has yet to be drawn.
+    const pairs=this.pairs.length;
+    const waitingLines=pairs*2-(pairs>0&&this.nextExit?1:0);
+    const targetRate=1+Math.min(3,waitingLines*.40);
+    this.motionRate+=clamp(targetRate-this.motionRate,-4*dt,9*dt);
+    const motionDt=dt*this.motionRate;
+    // Keep the same gravity and swept crossings at high speed while spells,
+    // fading ink and the five-second idle timeout keep their real-time clocks.
+    const steps=Math.max(1,Math.ceil(motionDt*120));
+    for(let i=0;i<steps;i++)this.stepActor(motionDt/steps,dt/steps);
     this.stepOrbs(dt);
     for(const gate of this.gates){
       let aperture=.045;
@@ -313,7 +328,8 @@ class World{
         if(age>linger)gate.alpha=clamp(1-(age-linger)/.48);
       }
       gate.heat=Math.max(0,gate.heat-dt*.21);gate.charge=Math.max(0,gate.charge-dt*.11);
-      gate.opening=mix(gate.opening,Math.max(aperture,gate.heat*.92),1-Math.exp(-dt*15));
+      const openingDt=gate===this.focus?motionDt:dt;
+      gate.opening=mix(gate.opening,Math.max(aperture,gate.heat*.92),1-Math.exp(-openingDt*15));
     }
     this.gates=this.gates.filter(g=>g.alpha>.001);
     for(const m of this.marks)m.age+=dt;

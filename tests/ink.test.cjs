@@ -48,6 +48,45 @@ test('a freely drawn entrance waits indefinitely for a second stroke and accepts
   for(let i=0;i<20;i++)w.drawLine([pt(100+(i%2)*550,180),pt(220+(i%2)*550,265)]);
   until(w,()=>w.passages===11);assert.equal(w.pairs.length,0);assert.equal(w.nextExit,null);
 });
+test('only waiting strokes raise the motion rate, including a single queued entrance',()=>{
+  const w=new World(900,460);
+  const line=x=>w.drawLine([pt(x,210),pt(x+80,240)]);
+  line(110);line(650);tick(w,4);
+  assert.equal(w.motionRate,1);
+  assert.equal(w.drawLine([pt(50,10),pt(51,10)]),false);
+  tick(w);assert.equal(w.motionRate,1);
+  line(210);tick(w);
+  assert.ok(w.motionRate>1&&w.motionRate<1.4);
+  tick(w,10);assert.equal(w.motionRate,1.4);
+  line(580);tick(w,12);assert.equal(w.motionRate,1.8);
+  w.reset();assert.equal(w.motionRate,1);assert.equal(w.pairs.length,0);
+});
+test('a burst catches up in order while effects and the idle timeout use real seconds',()=>{
+  const w=new World(900,460),exits=[];
+  // Leave the final entrance unpaired, as when the player lifts their finger.
+  for(let i=0;i<21;i++){
+    const x=i%2?680:165,y=219+(i%3-1)*46;
+    w.drawLine([pt(x,y),pt(x+96,y+32)]);
+    if(i%2)exits.push(w.gates.at(-1));
+  }
+  w.mark('eruption',pt(400,70),pt(0,-1),1);
+  const mark=w.marks[0],released=[];
+  let peak=1;
+  while(w.time<10&&w.state!=='inside'){
+    const before=w.passages;
+    tick(w);peak=Math.max(peak,w.motionRate);
+    if(w.passages>before)released.push(w.focus);
+    if(w.time<1)assert.ok(w.marks.includes(mark));
+    if(w.time>1.13)assert.ok(!w.marks.includes(mark));
+  }
+  assert.equal(peak,4);assert.deepEqual(released,exits);
+  assert.ok(w.time<7);assert.equal(w.state,'inside');assert.equal(w.motionRate,1);
+  tick(w,595);assert.equal(w.combo,10);
+  tick(w,7);assert.equal(w.combo,0);
+  w.drawLine([pt(600,130),pt(680,150)]);
+  until(w,()=>w.state==='idle');assert.equal(w.passages,11);
+  assert.equal(w.motionRate,1);assert.deepEqual(pt(w.actor.x,w.actor.y),w.home);
+});
 test('flight is solved from distance using gravity; short apertures compress the emerging body',()=>{
   function launch(x){
     const w=new World(900,460);w.drawLine([pt(x-28,230),pt(x+28,230)]);until(w,()=>w.state==='jump');
