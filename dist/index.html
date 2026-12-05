@@ -11,10 +11,11 @@
 <script src="ink/puppet.js" defer></script>
 <script src="ink/rig.js" defer></script>
 <script src="ink/live-effects.js" defer></script>
-<script src="ink/stroke-sound.js?v=audio2" defer></script>
-<script src="ink/play.js?v=audio2" defer></script>
+<script src="ink/stroke-sound.js?v=ios-audio3" defer></script>
+<script src="ink/play.js?v=ios-audio3" defer></script>
 </head>
 <body>
+<audio id="ios-playback" loop playsinline preload="none" aria-hidden="true" data-src="sound/ios-playback.wav"></audio>
 <main>
   <div class="stage" id="stage">
     <canvas id="playfield" tabindex="0" aria-label="ヨナキのあそび場。ドラッグで入口、次のドラッグで出口を描きます。矢印キーで位置、Rで角度、Enterでも描けます。"></canvas>

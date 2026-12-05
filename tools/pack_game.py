@@ -9,6 +9,9 @@ import json
 root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 page = (dist / "index.html").read_text()
+route_wav = "sound/ios-playback.wav"
+page = page.replace(f'data-src="{route_wav}"',
+                    'data-src="data:audio/wav;base64,' + base64.b64encode((dist / route_wav).read_bytes()).decode("ascii") + '"')
 scripts = re.findall(r'<script src="([^"]+)" defer></script>', page)
 bundled = []
 for source in scripts:

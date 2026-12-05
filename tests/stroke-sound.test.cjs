@@ -41,6 +41,62 @@ test('hiding the page cancels a pending confirmation',()=>{
   sound.buffers=new Map();sound.ctx.state='running';sound.flush();
   assert.deepEqual(sound.notes,[]);assert.equal(sound.loops,0);
 });
+
+// Exercise the actual gesture handler with Safari's native interfaces replaced
+// independently. In particular, a running context can still lack media output.
+function mobileFixture(t,session){
+  const calls=[];
+  const player={
+    paused:true,src:'',dataset:{src:'sound/ios-playback.wav'},
+    play(){calls.push('media');this.paused=false;return Promise.resolve()},
+    pause(){this.paused=true;this.onpause?.()}
+  };
+  t.after(()=>{delete global.window;delete global.document});
+  global.window={navigator:{userAgent:'iPhone',audioSession:session},AudioContext:class{}};
+  global.document={getElementById(id){assert.equal(id,'ios-playback');return player}};
+  const sound=new AudioButtonFixture();
+  sound.unlock=StrokeSound.Instrument.prototype.unlock;
+  sound.buffers=new Map();
+  sound.ctx.resume=async()=>{calls.push('resume');sound.ctx.state='running'};
+  return {sound,player,calls};
+}
+test('iPhone selects playback in the gesture, and releases it on mute and background',t=>{
+  const session={type:'auto'};
+  const {sound,calls}=mobileFixture(t,session);
+  sound.ctx.resume=async()=>{
+    assert.equal(session.type,'playback');
+    calls.push('resume');sound.ctx.state='running';
+  };
+  assert.equal(session.type,'auto');
+  sound.toggleFromButton();assert.deepEqual(sound.notes,[8]);
+  assert.deepEqual(calls,['resume']);
+  sound.toggleFromButton();assert.equal(session.type,'auto');
+  sound.unlock();assert.equal(session.type,'auto');
+  sound.toggleFromButton();sound.visibility(true);assert.equal(session.type,'auto');
+  sound.visibility(false);assert.equal(session.type,'auto');
+  sound.unlock();assert.equal(session.type,'playback');
+});
+test('legacy iPhone retries a denied media start on a tap and plays the pending note once',async t=>{
+  const {sound,player,calls}=mobileFixture(t,undefined);
+  const play=player.play;
+  player.play=()=>Promise.reject(Error('gesture required'));
+  sound.toggleFromButton();await Promise.resolve();
+  assert.equal(sound.ready(),false);assert.equal(player.src,player.dataset.src);
+  player.play=play;sound.toggleFromButton();
+  assert.deepEqual(calls,['resume','media']);assert.deepEqual(sound.notes,[]);
+  player.onplaying();assert.equal(sound.ready(),true);assert.deepEqual(sound.notes,[8]);
+  sound.unlock();assert.deepEqual(calls,['resume','media']);
+  sound.visibility(true);player.onplaying();
+  assert.equal(player.paused,true);assert.equal(sound.ready(),false);
+  assert.deepEqual(sound.notes,[8]);assert.equal(sound.loops,0);
+});
+test('desktop Safari and an explicitly muted iPhone do not claim the media output',t=>{
+  const session={type:'auto'};
+  const {sound,player}=mobileFixture(t,session);
+  sound.enabled=false;sound.unlock();assert.equal(sound.ctx.state,'suspended');
+  window.navigator.userAgent='Macintosh';window.navigator.platform='MacIntel';window.navigator.maxTouchPoints=0;
+  sound.toggleFromButton();assert.equal(session.type,'auto');assert.equal(player.src,'');
+});
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} vs ${b}`);
 
 test('stage corners cover all 26 pads and the backing switch at the bottom right',()=>{

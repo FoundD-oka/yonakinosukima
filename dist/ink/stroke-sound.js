@@ -71,6 +71,7 @@
       this.voices=new Set();this.backSources=new Set();this.lastSlot=new Map();this.pulses=[];
       this.queued=[];this.stroke=null;this.timer=null;this.nextSwitch=-1;
       this.take=0;
+      this.mobileOutput=null;
       this.prime();
     }
     prime(){
@@ -102,6 +103,13 @@
       if(!this.enabled||this.hidden)return;
       const Context=window.AudioContext||window.webkitAudioContext;
       if(!Context){this.onError?.();return}
+      const nav=window.navigator;
+      if(!this.mobileOutput&&(/iP(ad|hone|od)/.test(nav.userAgent)||(nav.platform==='MacIntel'&&nav.maxTouchPoints>1))){
+        this.mobileOutput=new MobilePlayback(nav,()=>{
+          this.flush();this.onChange?.();
+        });
+      }
+      this.mobileOutput?.start();
       if(!this.ctx||this.ctx.state==='closed'){
         try{
           const ctx=new Context();
@@ -124,7 +132,7 @@
       });
       this.prime();this.flush();this.onChange?.();
     }
-    ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers}
+    ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers&&(!this.mobileOutput||this.mobileOutput.ready)}
     configure(index){
       const preset=backing[index],g=this.graph,t=this.ctx.currentTime;
       g.musicGain.gain.setValueAtTime(preset.gain,t);
@@ -283,6 +291,7 @@
     toggleFromButton(){
       if(this.ready()){
         this.enabled=false;this.reset();this.ctx.suspend().catch(()=>{});
+        this.mobileOutput?.stop();
       }else{
         this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
       }
@@ -290,8 +299,47 @@
     }
     visibility(hidden){
       this.hidden=hidden;
-      if(hidden){this.reset();this.ctx?.suspend().catch(()=>{})}
+      if(hidden){this.reset();this.ctx?.suspend().catch(()=>{});this.mobileOutput?.stop()}
       this.onChange?.();
+    }
+  }
+
+  // Web Audio alone uses the ringer on iOS. Select media playback during
+  // the gesture and release it when the game is muted or leaves the screen.
+  class MobilePlayback {
+    constructor(nav,onChange){
+      this.session=nav.audioSession;this.previousType=null;
+      this.player=null;this.ready=false;this.onChange=onChange;
+    }
+    start(){
+      if(this.session){
+        try{
+          if(this.previousType===null)this.previousType=this.session.type;
+          if(this.session.type!=='playback')this.session.type='playback';
+          if(this.session.type==='playback'){this.ready=true;return}
+        }catch{}
+        this.session=null;
+      }
+      // Older iOS selects the media output while an unmuted media element
+      // is playing. The WAV contains only silence; the instrument is unchanged.
+      if(!this.player){
+        this.player=document.getElementById('ios-playback');
+        this.player.src=this.player.dataset.src;
+        this.player.onplaying=()=>{
+          this.ready=!this.player.paused;this.onChange();
+        };
+        this.player.onpause=()=>{
+          if(this.player.paused){this.ready=false;this.onChange()}
+        };
+      }
+      if(this.player.paused)this.player.play().catch(()=>{this.onChange()});
+    }
+    stop(){
+      this.ready=false;this.player?.pause();
+      if(this.session&&this.previousType!==null){
+        try{if(this.session.type==='playback')this.session.type=this.previousType}catch{}
+        this.previousType=null;
+      }
     }
   }
   globalThis.StrokeSound=Object.freeze({Instrument,padAt,walkCells,when,rollInterval});

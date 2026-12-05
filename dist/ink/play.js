@@ -31,6 +31,7 @@ function resize(){
 function status(){
   let text;
   if(notice&&world.time<noticeUntil)text=notice;
+  else if(instrument.enabled&&instrument.mobileOutput&&instrument.began&&instrument.buffers&&!instrument.ready())text='右下の「音を出す」を一度タップしてね。';
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
   else if(world.combo>=4)text='鬼火の先に、もう一本すきまを描いてみて。';
   else text=world.passages?'また入口を描いてみて。':'好きなところに、入口の線を描いて。';
@@ -144,6 +145,11 @@ canvas.addEventListener('pointerup',e=>{
   if(e.pointerId!==pointer)return;instrument.unlock();append(position(e));instrument.end();penStarted=false;const p=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);commit(p);
 });
+// A stationary touchend can authorize audio on Safari even when the preceding
+// pointer events for a drag did not. Leave all drawing to the pointer handlers.
+canvas.addEventListener('touchend',e=>{
+  if(e.touches.length===0&&!instrument.ready())instrument.unlock();
+},{passive:true});
 function cancel(e){if(e.pointerId===pointer){instrument.cancel();penStarted=false;pointer=null;stroke=null;world.aim=null}}
 canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);
 function keyboardLine(){
