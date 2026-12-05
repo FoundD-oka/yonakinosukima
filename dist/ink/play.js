@@ -11,11 +11,12 @@ let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,pen
 const instrument=new StrokeSound.Instrument(()=>{
   notice='音を準備できなかったよ。スピーカーボタンで再試行してね。';noticeUntil=(world?.time||0)+4;
   if(world)status();
-});
+},soundButtonState);
 try{instrument.enabled=localStorage.getItem('yonaki-muted')!=='1'}catch{}
 function soundButtonState(){
-  const on=instrument.enabled,label=on?'音をオフにする':'音をオンにする';
+  const on=instrument.ready(),label=on?'音を消す':'音を出す';
   soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(on));
+  document.getElementById('audio-label').textContent=on?'':label;
   document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
 }
 soundButtonState();
@@ -163,7 +164,7 @@ canvas.addEventListener('keydown',e=>{
 });
 help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute('aria-expanded',String(!panel.hidden))});
 soundButton.addEventListener('click',()=>{
-  instrument.mute(!instrument.enabled);penStarted=false;soundButtonState();
+  instrument.toggleFromButton();penStarted=false;
   try{localStorage.setItem('yonaki-muted',instrument.enabled?'0':'1')}catch{}
 });
 document.getElementById('restart').addEventListener('click',()=>{

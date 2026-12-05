@@ -1,6 +1,7 @@
 """Build the standalone game from the browser entry point without network dependencies."""
 from pathlib import Path
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 import re
 import base64
 import json
@@ -11,14 +12,15 @@ page = (dist / "index.html").read_text()
 scripts = re.findall(r'<script src="([^"]+)" defer></script>', page)
 bundled = []
 for source in scripts:
-    code = (dist / source).read_text()
+    code = (dist / urlsplit(source).path).read_text()
     if source == "vendor/three.min.js":
         code = "/*\n" + (dist / "vendor/THREE-LICENSE.txt").read_text() + "\n*/\n" + code
     if "</script" in code.lower():
         raise ValueError(f"Unexpected closing script tag in {source}")
     bundled.append("<script>\n" + code + "\n</script>")
 page = re.sub(r'<script src="[^"]+" defer></script>\n', "", page)
-page = page.replace('<link rel="stylesheet" href="ink/play.css">', "<style>\n" + (dist / "ink/play.css").read_text() + "\n</style>")
+page = re.sub(r'<link rel="stylesheet" href="ink/play\.css(?:\?[^"]*)?">',
+              lambda _: "<style>\n" + (dist / "ink/play.css").read_text() + "\n</style>", page)
 # Embed the exact MP3 files so file:// play never needs a fetch or a server.
 samples = sorted((dist / "sound").glob("*.mp3"))
 bank = {p.stem: base64.b64encode(p.read_bytes()).decode("ascii") for p in samples}

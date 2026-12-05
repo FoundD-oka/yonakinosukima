@@ -17,6 +17,7 @@ footer{width:min(100%,1700px);display:flex;justify-content:space-between;align-i
 button{font:inherit;font-size:.88rem;border:0;background:transparent;color:#513b49;cursor:pointer;min-width:44px;min-height:44px;padding:0 11px;border-radius:24px}
 button:hover,button:focus-visible,button[aria-expanded=true]{background:#efe9e6}button:focus-visible{outline:1px solid #6b4c64}
 button svg{display:block;width:20px;height:20px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#audio{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}#audio-label:empty{display:none}
 #instructions{position:absolute;z-index:1;right:clamp(12px,4vw,60px);bottom:calc(13svh + 22px);width:min(360px,calc(100vw - 28px));padding:17px 21px;border:1px solid #d9cfd4;border-radius:12px;background:#fcfbf7;box-shadow:0 7px 26px #47233e13}
 #instructions p+p{margin-top:9px}[hidden]{display:none!important}
 @media(max-width:600px){.stage{height:76svh}footer{padding:2px 10px 2px 14px}#hint{font-size:.81rem}nav{gap:0}button{padding:0 7px}}
@@ -35,7 +36,7 @@ button svg{display:block;width:20px;height:20px;margin:auto;fill:none;stroke:cur
     <p id="hint" role="status">好きなところに、入口の線を描いて。</p>
     <nav aria-label="あそび場の操作">
       <button id="help" aria-expanded="false" aria-controls="instructions">遊び方</button>
-      <button id="audio" aria-label="音をオフにする" aria-pressed="true" title="音をオフにする"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14"/></svg></button>
+      <button id="audio" aria-label="音を出す" aria-pressed="false" title="音を出す"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="m16 9 5 6m0-6-5 6"/></svg><span id="audio-label">音を出す</span></button>
       <button id="restart" aria-label="はじめから遊ぶ" title="はじめから遊ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9a8 8 0 1 1-.3 6M4.3 4.7v4.7H9"/></svg></button>
     </nav>
   </footer>
@@ -1490,8 +1491,8 @@ root.InkWorld={World,path,intersect};if(typeof module!=='undefined'&&module.expo
   }
 
   class Instrument {
-    constructor(onError){
-      this.onError=onError;
+    constructor(onError,onChange){
+      this.onError=onError;this.onChange=onChange;this.previewPending=false;
       this.enabled=true;this.hidden=false;this.ctx=null;this.graph=null;this.buffers=null;
       this.loading=null;this.failure=false;this.began=false;this.origin=null;this.track=0;
       this.voices=new Set();this.backSources=new Set();this.lastSlot=new Map();this.pulses=[];
@@ -1521,21 +1522,34 @@ root.InkWorld={World,path,intersect};if(typeof module!=='undefined'&&module.expo
         }
         return [name,await decoder.decodeAudioData(bytes)];
       })).then(entries=>{this.buffers=new Map(entries);this.flush()})
-        .catch(()=>{this.failure=true;if(this.began)this.onError?.()})
-        .finally(()=>{this.loading=null});
+        .catch(()=>{this.failure=true;if(this.began||this.previewPending)this.onError?.();this.previewPending=false})
+        .finally(()=>{this.loading=null;this.onChange?.()});
     }
     unlock(){
       if(!this.enabled||this.hidden)return;
       const Context=window.AudioContext||window.webkitAudioContext;
       if(!Context){this.onError?.();return}
-      if(!this.ctx){
-        try{this.ctx=new Context();this.graph=makeGraph(this.ctx)}
+      if(!this.ctx||this.ctx.state==='closed'){
+        try{
+          const ctx=new Context();
+          this.graph=makeGraph(ctx);this.ctx=ctx;
+          ctx.onstatechange=()=>{
+            if(this.ctx!==ctx)return;
+            this.flush();this.onChange?.();
+          };
+        }
         catch{this.onError?.();return}
       }
-      this.prime();
-      // Invoke resume directly inside the gesture, including touchend on iOS.
-      if(this.ctx.state!=='running')this.ctx.resume().then(()=>this.flush()).catch(()=>{});
-      else this.flush();
+      // Request playback in the input handler, before waiting for any samples.
+      const ctx=this.ctx;
+      if(ctx.state!=='running')ctx.resume().then(()=>{
+        this.flush();this.onChange?.();
+      }).catch(()=>{
+        if(this.ctx===ctx&&this.enabled&&!this.hidden&&ctx.state!=='running'){
+          this.onError?.();this.onChange?.();
+        }
+      });
+      this.prime();this.flush();this.onChange?.();
     }
     ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers}
     configure(index){
@@ -1551,7 +1565,12 @@ root.InkWorld={World,path,intersect};if(typeof module!=='undefined'&&module.expo
       src.start(at);this.currentBacking=src;
     }
     flush(){
-      if(!this.ready()||!this.began)return;
+      if(!this.ready())return;
+      if(this.previewPending){
+        this.previewPending=false;
+        if(!this.queued.length)this.play(8,this.ctx.currentTime+.006,{x:.5,y:.5},.75);
+      }
+      if(!this.began)return;
       if(this.origin===null){
         this.origin=this.ctx.currentTime+.007;this.track=0;this.nextSwitch=-1;
         this.configure(0);this.startBacking(0,this.origin);
@@ -1675,6 +1694,7 @@ root.InkWorld={World,path,intersect};if(typeof module!=='undefined'&&module.expo
       if(id)this.play(id,when(this.ctx.currentTime,this.origin),pos,kind==='eruption'?.56:.23);
     }
     reset(){
+      this.previewPending=false;
       this.cancel();this.began=false;this.origin=null;this.switchedTake=null;this.pulses.length=0;this.lastSlot.clear();
       for(const s of this.backSources){try{s.stop()}catch{}}
       if(this.graph){
@@ -1687,14 +1707,18 @@ root.InkWorld={World,path,intersect};if(typeof module!=='undefined'&&module.expo
         g.send.connect(g.delay);g.delay.connect(g.wet);g.delay.connect(g.feedback).connect(g.delay);
       }
     }
-    mute(enabled){
-      this.enabled=enabled;this.reset();
-      if(!enabled){this.ctx?.suspend().catch(()=>{})}
-      else{this.failure=false;this.unlock()}
+    toggleFromButton(){
+      if(this.ready()){
+        this.enabled=false;this.reset();this.ctx.suspend().catch(()=>{});
+      }else{
+        this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
+      }
+      this.onChange?.();
     }
     visibility(hidden){
       this.hidden=hidden;
       if(hidden){this.reset();this.ctx?.suspend().catch(()=>{})}
+      this.onChange?.();
     }
   }
   globalThis.StrokeSound=Object.freeze({Instrument,padAt,walkCells,when,rollInterval});
@@ -1715,11 +1739,12 @@ let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,pen
 const instrument=new StrokeSound.Instrument(()=>{
   notice='音を準備できなかったよ。スピーカーボタンで再試行してね。';noticeUntil=(world?.time||0)+4;
   if(world)status();
-});
+},soundButtonState);
 try{instrument.enabled=localStorage.getItem('yonaki-muted')!=='1'}catch{}
 function soundButtonState(){
-  const on=instrument.enabled,label=on?'音をオフにする':'音をオンにする';
+  const on=instrument.ready(),label=on?'音を消す':'音を出す';
   soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(on));
+  document.getElementById('audio-label').textContent=on?'':label;
   document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
 }
 soundButtonState();
@@ -1867,7 +1892,7 @@ canvas.addEventListener('keydown',e=>{
 });
 help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute('aria-expanded',String(!panel.hidden))});
 soundButton.addEventListener('click',()=>{
-  instrument.mute(!instrument.enabled);penStarted=false;soundButtonState();
+  instrument.toggleFromButton();penStarted=false;
   try{localStorage.setItem('yonaki-muted',instrument.enabled?'0':'1')}catch{}
 });
 document.getElementById('restart').addEventListener('click',()=>{

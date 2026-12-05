@@ -64,8 +64,8 @@
   }
 
   class Instrument {
-    constructor(onError){
-      this.onError=onError;
+    constructor(onError,onChange){
+      this.onError=onError;this.onChange=onChange;this.previewPending=false;
       this.enabled=true;this.hidden=false;this.ctx=null;this.graph=null;this.buffers=null;
       this.loading=null;this.failure=false;this.began=false;this.origin=null;this.track=0;
       this.voices=new Set();this.backSources=new Set();this.lastSlot=new Map();this.pulses=[];
@@ -95,21 +95,34 @@
         }
         return [name,await decoder.decodeAudioData(bytes)];
       })).then(entries=>{this.buffers=new Map(entries);this.flush()})
-        .catch(()=>{this.failure=true;if(this.began)this.onError?.()})
-        .finally(()=>{this.loading=null});
+        .catch(()=>{this.failure=true;if(this.began||this.previewPending)this.onError?.();this.previewPending=false})
+        .finally(()=>{this.loading=null;this.onChange?.()});
     }
     unlock(){
       if(!this.enabled||this.hidden)return;
       const Context=window.AudioContext||window.webkitAudioContext;
       if(!Context){this.onError?.();return}
-      if(!this.ctx){
-        try{this.ctx=new Context();this.graph=makeGraph(this.ctx)}
+      if(!this.ctx||this.ctx.state==='closed'){
+        try{
+          const ctx=new Context();
+          this.graph=makeGraph(ctx);this.ctx=ctx;
+          ctx.onstatechange=()=>{
+            if(this.ctx!==ctx)return;
+            this.flush();this.onChange?.();
+          };
+        }
         catch{this.onError?.();return}
       }
-      this.prime();
-      // Invoke resume directly inside the gesture, including touchend on iOS.
-      if(this.ctx.state!=='running')this.ctx.resume().then(()=>this.flush()).catch(()=>{});
-      else this.flush();
+      // Request playback in the input handler, before waiting for any samples.
+      const ctx=this.ctx;
+      if(ctx.state!=='running')ctx.resume().then(()=>{
+        this.flush();this.onChange?.();
+      }).catch(()=>{
+        if(this.ctx===ctx&&this.enabled&&!this.hidden&&ctx.state!=='running'){
+          this.onError?.();this.onChange?.();
+        }
+      });
+      this.prime();this.flush();this.onChange?.();
     }
     ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers}
     configure(index){
@@ -125,7 +138,12 @@
       src.start(at);this.currentBacking=src;
     }
     flush(){
-      if(!this.ready()||!this.began)return;
+      if(!this.ready())return;
+      if(this.previewPending){
+        this.previewPending=false;
+        if(!this.queued.length)this.play(8,this.ctx.currentTime+.006,{x:.5,y:.5},.75);
+      }
+      if(!this.began)return;
       if(this.origin===null){
         this.origin=this.ctx.currentTime+.007;this.track=0;this.nextSwitch=-1;
         this.configure(0);this.startBacking(0,this.origin);
@@ -249,6 +267,7 @@
       if(id)this.play(id,when(this.ctx.currentTime,this.origin),pos,kind==='eruption'?.56:.23);
     }
     reset(){
+      this.previewPending=false;
       this.cancel();this.began=false;this.origin=null;this.switchedTake=null;this.pulses.length=0;this.lastSlot.clear();
       for(const s of this.backSources){try{s.stop()}catch{}}
       if(this.graph){
@@ -261,14 +280,18 @@
         g.send.connect(g.delay);g.delay.connect(g.wet);g.delay.connect(g.feedback).connect(g.delay);
       }
     }
-    mute(enabled){
-      this.enabled=enabled;this.reset();
-      if(!enabled){this.ctx?.suspend().catch(()=>{})}
-      else{this.failure=false;this.unlock()}
+    toggleFromButton(){
+      if(this.ready()){
+        this.enabled=false;this.reset();this.ctx.suspend().catch(()=>{});
+      }else{
+        this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
+      }
+      this.onChange?.();
     }
     visibility(hidden){
       this.hidden=hidden;
       if(hidden){this.reset();this.ctx?.suspend().catch(()=>{})}
+      this.onChange?.();
     }
   }
   globalThis.StrokeSound=Object.freeze({Instrument,padAt,walkCells,when,rollInterval});

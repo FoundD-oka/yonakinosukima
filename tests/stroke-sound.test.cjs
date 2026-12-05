@@ -2,6 +2,45 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 require('../dist/ink/stroke-sound.js');
 const {padAt,walkCells,when,rollInterval}=globalThis.StrokeSound;
+
+// Hold the native playback and decode milestones independently, as Safari can.
+class AudioButtonFixture extends StrokeSound.Instrument{
+  prime(){}
+  unlock(){this.flush()}
+  play(id){this.notes.push(id)}
+  startBacking(){this.loops++}
+  configure(){}
+  constructor(){
+    super();this.notes=[];this.loops=0;
+    this.ctx={state:'suspended',currentTime:1,suspend:async()=>{this.ctx.state='suspended'}};
+  }
+}
+test('sound button retries while blocked, then plays one confirmation without accompaniment',()=>{
+  const sound=new AudioButtonFixture();
+  assert.equal(sound.ready(),false);
+  sound.toggleFromButton();sound.toggleFromButton();
+  assert.equal(sound.enabled,true);
+  sound.ctx.state='running';sound.flush();
+  assert.deepEqual(sound.notes,[]);
+  sound.buffers=new Map();sound.flush();sound.flush();
+  assert.deepEqual(sound.notes,[8]);assert.equal(sound.loops,0);
+  sound.toggleFromButton();
+  assert.equal(sound.enabled,false);assert.equal(sound.ready(),false);
+  sound.toggleFromButton();sound.ctx.state='running';sound.flush();
+  assert.deepEqual(sound.notes,[8,8]);
+});
+test('a stroke awaiting unlock plays its own note and starts the accompaniment only once',()=>{
+  const sound=new AudioButtonFixture();
+  sound.begin(.1,.02,500);sound.end();sound.toggleFromButton();
+  sound.buffers=new Map();sound.ctx.state='running';sound.flush();sound.flush();
+  assert.deepEqual(sound.notes,[1]);assert.equal(sound.loops,1);
+});
+test('hiding the page cancels a pending confirmation',()=>{
+  const sound=new AudioButtonFixture();
+  sound.toggleFromButton();sound.visibility(true);sound.visibility(false);
+  sound.buffers=new Map();sound.ctx.state='running';sound.flush();
+  assert.deepEqual(sound.notes,[]);assert.equal(sound.loops,0);
+});
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} vs ${b}`);
 
 test('stage corners cover all 26 pads and the backing switch at the bottom right',()=>{
