@@ -9,9 +9,12 @@ import json
 root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
 page = (dist / "index.html").read_text()
-route_wav = "sound/ios-playback.wav"
-page = page.replace(f'data-src="{route_wav}"',
-                    'data-src="data:audio/wav;base64,' + base64.b64encode((dist / route_wav).read_bytes()).decode("ascii") + '"')
+media_types = {".wav": "audio/wav", ".webp": "image/webp"}
+def embedded_media(match):
+    source = dist / urlsplit(match[1]).path
+    data = base64.b64encode(source.read_bytes()).decode("ascii")
+    return f'data-src="data:{media_types[source.suffix]};base64,{data}"'
+page = re.sub(r'data-src="([^"]+)"', embedded_media, page)
 scripts = re.findall(r'<script src="([^"]+)" defer></script>', page)
 bundled = []
 for source in scripts:

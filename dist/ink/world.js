@@ -39,7 +39,7 @@ function intersect(from,to,points){
   for(let i=1;i<points.length;i++){
     const a=points[i-1],s=sub(points[i],a),den=cross(v,s);if(Math.abs(den)<1e-7)continue;
     const ap=sub(a,from),t=cross(ap,s)/den,u=cross(ap,v)/den;
-    if(t>=0&&t<=1&&u>=0&&u<=1&&(!hit||t<hit.t))hit={t,pos:lerp(from,to,t),index:i};
+    if(t>=0&&t<=1&&u>=0&&u<=1&&(!hit||t<hit.t))hit={t,pos:lerp(from,to,t),index:i,pathPosition:(i-1+u)/(points.length-1)};
   }return hit;
 }
 function ballistic(a,b,duration,gravity){
@@ -214,11 +214,12 @@ class World{
     const r=this.r,dir=g.normal,p=plus(g.center,mul(dir,r*.17));
     const v=mul(dir,r*(this.shot.exitSpeed+packet.energy*6));
     this.orbs.push({...packet,x:p.x,y:p.y,vx:v.x,vy:v.y,gravity:r*this.shot.exitGravity,age:0,trail:[],lock:.095,ignore:g.id,travel:0});
-    g.heat=1;g.charge=packet.energy;
+    g.heat=1;g.charge=packet.energy;g.chargePosition=g.contactIndex/(g.points.length-1);
     this.mark('impact',g.center,dir,packet.energy);
   }
   strike(g,o,hit){
     this.fireHits++;g.heat=1;g.charge=Math.max(g.charge,o.energy);
+    g.chargePosition=hit.pathPosition;
     const power=clamp(o.energy+.20);this.mark('impact',hit.pos,g.normal,power);this.notify('hit',power);
     if(o.hops>=1){this.relays++;this.mark('eruption',hit.pos,g.normal,power);this.notify('eruption',power);
       if(dist(this.actor,hit.pos)<this.r*4)this.impact=1}

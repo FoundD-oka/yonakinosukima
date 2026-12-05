@@ -7,6 +7,7 @@ const fx=window.InkFX;
 let storage;
 try{storage=window.sessionStorage}catch{}
 const edition=InkEditions.choose(storage),theme=InkEditions.editions[edition];
+InkEditions.prepare(edition);
 document.getElementById('edition').textContent=theme.name;
 document.querySelector('[data-shot]').textContent=theme.shot;
 stage.style.setProperty('--edition-ink',theme.ink);

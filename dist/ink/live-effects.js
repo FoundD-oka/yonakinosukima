@@ -332,7 +332,7 @@
     if(t>=1)return;
     const n=vector(m.nx||0,m.ny||0,0,-1),seed=numeric(m.seed);
     ctx.save();ctx.translate(m.x,m.y);ctx.transform(-n.y,n.x,-n.x,-n.y,0,0);
-    if(edition!=='fire'&&m.kind!=='puff')InkEditions.mark(ctx,edition,m.kind,t,r,power,seed);
+    if(edition!=='fire'&&m.kind!=='puff')InkEditions.mark(ctx,edition,m.kind,t,r,power,seed,n);
     else switch(m.kind){
       case 'eruption': flare(ctx,t,r,power,seed);break;
       case 'puff': dust(ctx,t,r,power,seed);break;

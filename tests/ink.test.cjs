@@ -137,6 +137,16 @@ test('collision checks cover finite segments, including high-speed traversal bet
   const p=path([pt(10,20),pt(22,70),pt(45,95)]);
   assert.ok(intersect(pt(-100,49),pt(300,49),p.points));assert.equal(intersect(pt(-100,18),pt(300,18),p.points),null);
 });
+test('energy starts at the point struck on the entry and emerges at the paired exit',()=>{
+  const w=new World(900,460,'ice');
+  w.drawLine([pt(100,200),pt(700,200)]);
+  const entryGate=w.gates[0],hit=intersect(pt(181,120),pt(181,250),entryGate.points);
+  w.strike(entryGate,{hops:0,energy:.5},hit);
+  assert.ok(Math.abs(entryGate.chargePosition-81/600)<1e-6);
+  w.drawLine([pt(700,110),pt(810,130)]);tick(w);
+  const exitGate=entryGate.other;
+  assert.equal(exitGate.chargePosition,exitGate.contactIndex/(exitGate.points.length-1));
+});
 test('a charged distant straight slit produces a fast dash while a close slit still gets the short approach',()=>{
   for(const [x,style] of [[42,'shadowDash'],[460,'tuck']]){
     const w=new World(900,460);for(let i=0;i<4;i++)pair(w);
