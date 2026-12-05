@@ -2427,7 +2427,7 @@ function createElementAudio(){
     delay.delayTime.value=eighth;
     pad.connect(bus);pad.connect(send).connect(delay);musicGain.connect(music).connect(bus);
     delay.connect(wet).connect(bus);delay.connect(feedback).connect(delay);
-    return {bus,pad,music,musicGain,wet,feedback,send,delay};
+    return {bus,pad,music,musicGain,wet,feedback,send,delay,output:limiter};
   }
 
   class Instrument {
@@ -2476,7 +2476,10 @@ function createElementAudio(){
           this.flush();this.onChange?.();
         });
       }
-      this.mobileOutput?.start();
+      if(this.mobileOutput&&this.ctx&&(this.ctx.state==='interrupted'||this.ctx.state==='closed'||this.clockStalled())){
+        this.releaseMobileContext();
+      }
+      this.mobileOutput?.selectSession();
       if(!this.ctx||this.ctx.state==='closed'){
         try{
           const ctx=new Context();
@@ -2488,6 +2491,7 @@ function createElementAudio(){
         }
         catch{this.onError?.();return}
       }
+      this.mobileOutput?.start(this.ctx,this.graph);
       // Request playback in the input handler, before waiting for any samples.
       const ctx=this.ctx;
       if(ctx.state!=='running')ctx.resume().then(()=>{
@@ -2497,9 +2501,16 @@ function createElementAudio(){
           this.onError?.();this.onChange?.();
         }
       });
-      this.prime();this.flush();this.onChange?.();
+      this.failure=false;this.prime();this.flush();this.onChange?.();
     }
-    ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers&&(!this.mobileOutput||this.mobileOutput.ready)}
+    clockStalled(){
+      const ctx=this.ctx;
+      if(!this.mobileOutput||ctx?.state!=='running')return false;
+      const time=ctx.currentTime,wall=performance.now();
+      if(this.clockSample?.ctx===ctx&&this.clockSample.time===time)return wall-this.clockSample.wall>700;
+      this.clockSample={ctx,time,wall};return false;
+    }
+    ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers&&(!this.mobileOutput||this.mobileOutput.ready&&!this.clockStalled())}
     configure(index){
       const preset=backing[index],g=this.graph,t=this.ctx.currentTime;
       g.musicGain.gain.setValueAtTime(preset.gain,t);
@@ -2664,52 +2675,106 @@ function createElementAudio(){
     }
     toggleFromButton(){
       if(this.ready()){
-        this.enabled=false;this.reset();this.ctx.suspend().catch(()=>{});
-        this.mobileOutput?.stop();
+        this.enabled=false;this.reset();this.stopPlayback();
       }else{
         this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
       }
       this.onChange?.();
     }
+    releaseMobileContext(){
+      const ctx=this.ctx;
+      this.mobileOutput.stop();
+      if(!ctx)return;
+      ctx.onstatechange=null;
+      this.elementSounds?.stop();
+      this.elementSounds=null;
+      this.voices.clear();this.backSources.clear();this.currentBacking=null;
+      this.origin=null;this.switchedTake=null;this.lastSlot.clear();this.pulses=[];
+      this.rollVoice=null;this.clockSample=null;
+      if(this.stroke){
+        this.stroke.next=null;
+        if(!this.queued.length)this.queued.push({id:this.stroke.id,pos:this.stroke.last,take:this.stroke.take,wall:performance.now()});
+      }
+      this.ctx=null;this.graph=null;
+      if(ctx.state!=='closed')ctx.close().catch(()=>{});
+    }
+    stopPlayback(){
+      if(this.mobileOutput)this.releaseMobileContext();
+      else this.ctx?.suspend().catch(()=>{});
+    }
     visibility(hidden){
       this.hidden=hidden;
-      if(hidden){this.reset();this.ctx?.suspend().catch(()=>{});this.mobileOutput?.stop()}
+      if(hidden){this.reset();this.stopPlayback()}
       this.onChange?.();
     }
   }
 
-  // Web Audio alone uses the ringer on iOS. Select media playback during
-  // the gesture and release it when the game is muted or leaves the screen.
+  // On iOS the audio element carries the actual instrument mix. Keep the
+  // direct output until media playback starts, including when play() is denied.
   class MobilePlayback {
     constructor(nav,onChange){
-      this.session=nav.audioSession;this.previousType=null;
-      this.player=null;this.ready=false;this.onChange=onChange;
+      this.session=nav.audioSession;this.previousType=null;this.hasSession=false;
+      this.onChange=onChange;this.player=null;this.streamOutput=null;
+      this.direct=true;this.ready=false;this.active=false;this.attempt=0;
     }
-    start(){
-      if(this.session){
-        try{
-          if(this.previousType===null)this.previousType=this.session.type;
-          if(this.session.type!=='playback')this.session.type='playback';
-          if(this.session.type==='playback'){this.ready=true;return}
-        }catch{}
-        this.session=null;
-      }
-      // Older iOS selects the media output while an unmuted media element
-      // is playing. The WAV contains only silence; the instrument is unchanged.
+    selectSession(){
+      if(!this.session)return;
+      try{
+        if(this.previousType===null)this.previousType=this.session.type;
+        if(this.session.type!=='playback')this.session.type='playback';
+        this.hasSession=this.session.type==='playback';
+      }catch{this.hasSession=false}
+    }
+    setDirect(on){
+      if(!this.streamOutput||this.direct===on)return;
+      if(on)this.output.connect(this.ctx.destination);
+      else this.output.disconnect(this.ctx.destination);
+      this.direct=on;
+    }
+    start(ctx,graph){
+      this.active=true;
       if(!this.player){
-        this.player=document.getElementById('ios-playback');
-        this.player.src=this.player.dataset.src;
-        this.player.onplaying=()=>{
-          this.ready=!this.player.paused;this.onChange();
+        const player=document.getElementById('ios-playback');
+        this.player=player;this.ctx=ctx;this.output=graph?.output;
+        if(this.output&&ctx.createMediaStreamDestination&&'srcObject' in player){
+          try{
+            this.streamOutput=ctx.createMediaStreamDestination();
+            player.srcObject=this.streamOutput.stream;
+            this.output.connect(this.streamOutput);
+          }catch{this.detachStream()}
+        }
+        if(!this.streamOutput)player.src=player.dataset.src;
+        player.onplaying=()=>{
+          if(!this.active||player.paused)return;
+          this.setDirect(false);this.ready=true;this.onChange();
         };
-        this.player.onpause=()=>{
-          if(this.player.paused){this.ready=false;this.onChange()}
+        player.onpause=player.onerror=()=>{
+          if(!this.active||(!player.paused&&!player.error))return;
+          this.setDirect(true);this.ready=this.hasSession||!!this.streamOutput;this.onChange();
         };
       }
-      if(this.player.paused)this.player.play().catch(()=>{this.onChange()});
+      if(this.hasSession)this.ready=true;
+      if(this.player.paused){
+        const attempt=++this.attempt;
+        this.player.play().catch(()=>{
+          if(attempt!==this.attempt||!this.active)return;
+          this.setDirect(true);this.ready=this.hasSession||!!this.streamOutput;this.onChange();
+        });
+      }
+    }
+    detachStream(){
+      if(!this.streamOutput)return;
+      this.setDirect(true);
+      try{this.output.disconnect(this.streamOutput)}catch{}
+      for(const track of this.streamOutput.stream.getTracks())track.stop();
+      this.player.srcObject=null;this.streamOutput=null;
     }
     stop(){
-      this.ready=false;this.player?.pause();
+      this.active=false;this.ready=false;this.hasSession=false;this.attempt++;
+      if(this.player){
+        this.player.onplaying=this.player.onpause=this.player.onerror=null;
+        this.player.pause();this.detachStream();this.player=null;
+      }
       if(this.session&&this.previousType!==null){
         try{if(this.session.type==='playback')this.session.type=this.previousType}catch{}
         this.previousType=null;
@@ -2910,11 +2975,15 @@ document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
   instrument.reset();penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
 });
-document.addEventListener('visibilitychange',()=>{
-  instrument.visibility(document.hidden);
-  if(document.hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
+function pageVisibility(hidden){
+  if(hidden===instrument.hidden)return;
+  instrument.visibility(hidden);
+  if(hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
   else if(hiddenStamp!==null){world.elapsedAway((Date.now()-hiddenStamp)/1000);hiddenStamp=null;lastStamp=null;paint()}
-});
+}
+document.addEventListener('visibilitychange',()=>pageVisibility(document.hidden));
+window.addEventListener('pagehide',()=>pageVisibility(true));
+window.addEventListener('pageshow',()=>pageVisibility(document.hidden));
 new ResizeObserver(resize).observe(stage);resize();paint();requestAnimationFrame(frame);
 })();
 

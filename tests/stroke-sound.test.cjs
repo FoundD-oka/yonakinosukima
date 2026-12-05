@@ -52,12 +52,24 @@ function mobileFixture(t,session){
     pause(){this.paused=true;this.onpause?.()}
   };
   t.after(()=>{delete global.window;delete global.document});
-  global.window={navigator:{userAgent:'iPhone',audioSession:session},AudioContext:class{}};
+  function node(){return {connect(next){return next},disconnect(){},gain:param(),frequency:param(),Q:param(),
+    threshold:param(),knee:param(),ratio:param(),delayTime:param()}}
+  function param(){return {setValueAtTime(){},cancelScheduledValues(){}}}
+  class Context{
+    constructor(){this.state='suspended';this.currentTime=1;this.destination=node();this.sampleRate=48000}
+    async resume(){calls.push('resume');this.state='running'}
+    async close(){this.state='closed'}
+    createGain(){return node()}
+    createDynamicsCompressor(){return node()}
+    createDelay(){return node()}
+    createBiquadFilter(){return node()}
+  }
+  global.window={navigator:{userAgent:'iPhone',audioSession:session},AudioContext:Context};
   global.document={getElementById(id){assert.equal(id,'ios-playback');return player}};
   const sound=new AudioButtonFixture();
   sound.unlock=StrokeSound.Instrument.prototype.unlock;
   sound.buffers=new Map();
-  sound.ctx.resume=async()=>{calls.push('resume');sound.ctx.state='running'};
+  sound.ctx=new Context();
   return {sound,player,calls};
 }
 test('iPhone selects playback in the gesture, and releases it on mute and background',t=>{
@@ -69,7 +81,7 @@ test('iPhone selects playback in the gesture, and releases it on mute and backgr
   };
   assert.equal(session.type,'auto');
   sound.toggleFromButton();assert.deepEqual(sound.notes,[8]);
-  assert.deepEqual(calls,['resume']);
+  assert.deepEqual(calls,['media','resume']);
   sound.toggleFromButton();assert.equal(session.type,'auto');
   sound.unlock();assert.equal(session.type,'auto');
   sound.toggleFromButton();sound.visibility(true);assert.equal(session.type,'auto');
@@ -86,9 +98,42 @@ test('legacy iPhone retries a denied media start on a tap and plays the pending 
   assert.deepEqual(calls,['resume','media']);assert.deepEqual(sound.notes,[]);
   player.onplaying();assert.equal(sound.ready(),true);assert.deepEqual(sound.notes,[8]);
   sound.unlock();assert.deepEqual(calls,['resume','media']);
-  sound.visibility(true);player.onplaying();
+  const latePlaying=player.onplaying;sound.visibility(true);latePlaying();
   assert.equal(player.paused,true);assert.equal(sound.ready(),false);
   assert.deepEqual(sound.notes,[8]);assert.equal(sound.loops,0);
+});
+test('iPhone hands the real mix to the playing media element and has a single direct fallback',async t=>{
+  const {sound,player}=mobileFixture(t,{type:'auto'});
+  const nodes=new Set([sound.ctx.destination]),track={stopped:false,stop(){this.stopped=true}};
+  const dest={stream:{getTracks:()=>[track]}};
+  sound.ctx.createMediaStreamDestination=()=>dest;
+  sound.graph={output:{connect:n=>nodes.add(n),disconnect:n=>nodes.delete(n)}};
+  player.srcObject=null;
+  sound.unlock();
+  assert.equal(player.srcObject,dest.stream);
+  assert.deepEqual([...nodes],[sound.ctx.destination,dest]);
+  player.onplaying();assert.deepEqual([...nodes],[dest]);
+  player.pause();assert.ok(nodes.has(sound.ctx.destination));
+  player.play=()=>Promise.reject(Error('denied'));
+  sound.unlock();await Promise.resolve();
+  assert.ok(sound.ready());assert.ok(nodes.has(sound.ctx.destination));
+  const latePlaying=player.onplaying;
+  sound.releaseMobileContext();latePlaying();
+  assert.equal(sound.ctx,null);assert.ok(track.stopped);assert.equal(player.srcObject,null);
+  assert.ok(!nodes.has(dest));
+});
+test('the next gesture recovers an interrupted or frozen context with the original decoded bank',t=>{
+  const {sound}=mobileFixture(t,{type:'auto'});
+  const bank=sound.buffers;
+  sound.unlock();const first=sound.ctx;
+  first.state='interrupted';
+  sound.begin(.17,.50,500);sound.end();sound.unlock();
+  assert.equal(first.state,'closed');assert.notEqual(sound.ctx,first);assert.equal(sound.buffers,bank);
+  assert.deepEqual(sound.notes,[13]);assert.equal(sound.loops,1);
+  const second=sound.ctx;sound.clockSample={ctx:second,time:second.currentTime,wall:performance.now()-900};
+  assert.equal(sound.ready(),false);sound.toggleFromButton();
+  assert.equal(second.state,'closed');assert.equal(sound.enabled,true);
+  assert.deepEqual(sound.notes,[13,8]);
 });
 test('desktop Safari and an explicitly muted iPhone do not claim the media output',t=>{
   const session={type:'auto'};

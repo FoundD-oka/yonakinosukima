@@ -187,10 +187,14 @@ document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
   instrument.reset();penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
 });
-document.addEventListener('visibilitychange',()=>{
-  instrument.visibility(document.hidden);
-  if(document.hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
+function pageVisibility(hidden){
+  if(hidden===instrument.hidden)return;
+  instrument.visibility(hidden);
+  if(hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
   else if(hiddenStamp!==null){world.elapsedAway((Date.now()-hiddenStamp)/1000);hiddenStamp=null;lastStamp=null;paint()}
-});
+}
+document.addEventListener('visibilitychange',()=>pageVisibility(document.hidden));
+window.addEventListener('pagehide',()=>pageVisibility(true));
+window.addEventListener('pageshow',()=>pageVisibility(document.hidden));
 new ResizeObserver(resize).observe(stage);resize();paint();requestAnimationFrame(frame);
 })();
