@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fcfbf7">
 <title>ヨナキのすきま</title>
-<link rel="stylesheet" href="ink/play.css?v=audio-on1">
+<link rel="stylesheet" href="ink/play.css?v=file-audio2">
 <script src="vendor/three.min.js" defer></script>
 <script src="ink/lightning.js?v=2" defer></script>
 <script src="ink/ice.js?v=1" defer></script>
@@ -15,13 +15,14 @@
 <script src="ink/rig.js?v=editions1" defer></script>
 <script src="ink/live-effects.js?v=weather2" defer></script>
 <script src="element-audio.js?v=editions1" defer></script>
-<script src="ink/stroke-sound.js?v=audio-on1" defer></script>
-<script src="ink/play.js?v=audio-on1" defer></script>
+<script src="ink/stroke-sound.js?v=file-audio2" defer></script>
+<script src="ink/file-instrument.js?v=file-audio2" defer></script>
+<script src="ink/play.js?v=file-audio2" defer></script>
 </head>
 <body>
 <img id="ice-art" alt="" hidden data-src="ink/ice-crystals.webp?v=1">
 <img id="weather-art" alt="" hidden data-src="ink/weather-atlas.webp?v=weather2">
-<audio id="ios-playback" loop playsinline preload="none" aria-hidden="true" data-src="sound/ios-playback.wav"></audio>
+<audio id="ios-playback" playsinline preload="none" aria-hidden="true"></audio>
 <main>
   <div class="stage" id="stage">
     <span id="edition"></span>
@@ -42,6 +43,7 @@
     <p>ページを読み直すと、炎・氷・雷の別のヨナキに会えるよ。</p>
     <p>画面は横3列・縦9段の楽器。線が区画をまたぐと音色が変わるよ。横に伸ばすと音がこもり、縦に段をまたぐと連打になる。右下は伴奏の切り替え。</p>
     <p>キーボードでは矢印で移動、Rで向きを回し、Enterで線を引けるよ。</p>
+    <button id="test-audio">音が聞こえないとき・確認音を鳴らす</button>
     <p class="credit">音源　touch:waves ／ ksmt</p>
   </aside>
   <noscript>このゲームはJavaScriptを有効にすると遊べます。</noscript>

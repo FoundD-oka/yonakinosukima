@@ -3,7 +3,7 @@
 const canvas=document.getElementById('playfield'),ctx=canvas.getContext('2d');
 const stage=document.getElementById('stage'),hint=document.getElementById('hint');
 const help=document.getElementById('help'),panel=document.getElementById('instructions'),soundButton=document.getElementById('audio');
-const resumeButton=document.getElementById('resume-audio');
+const resumeButton=document.getElementById('resume-audio'),testButton=document.getElementById('test-audio');
 const fx=window.InkFX;
 let storage;
 try{storage=window.sessionStorage}catch{}
@@ -17,12 +17,14 @@ canvas.dataset.renderer=rig.kind;
 let width=1,height=1,world,stroke=null,pointer=null,cursor=null,cursorAngle=0;
 let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,penStarted=false;
 let audioError=false,blockedSince=null;
-const instrument=new StrokeSound.Instrument(()=>{
+function audioFailed(){
   audioError=true;
   if(world)status();
-},soundButtonState);
+}
+let instrument=new StrokeSound.Instrument(audioFailed,soundButtonState);
 function soundButtonState(){
   const on=instrument.enabled;
+  testButton.disabled=!on;
   soundButton.title=on?'音を消す':'音を出す';soundButton.setAttribute('aria-pressed',String(on));
   document.getElementById('audio-label').textContent=on?'音声オン':'音声オフ';
   document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
@@ -39,11 +41,14 @@ function resize(){
 function status(){
   const canRetry=instrument.enabled&&!instrument.hidden&&!instrument.ready();
   if(!canRetry)audioError=false;
-  const waiting=canRetry&&(audioError||(instrument.began||instrument.previewPending)&&instrument.buffers);
+  const waiting=canRetry&&(audioError||instrument.began||instrument.previewPending);
   if(waiting)blockedSince??=world.time;
   else blockedSince=null;
-  const showRetry=blockedSince!==null&&world.time-blockedSince>=.6;
+  const retryDelay=instrument.buffers||audioError ? .6 : 2;
+  const showRetry=blockedSince!==null&&world.time-blockedSince>=retryDelay;
   if(hint.hidden!==showRetry){hint.hidden=showRetry;resumeButton.hidden=!showRetry}
+  const retryText=instrument.problem?instrument.problem+'・もう一度鳴らす':'タップして音を再開';
+  if(resumeButton.textContent!==retryText)resumeButton.textContent=retryText;
   let text;
   if(notice&&world.time<noticeUntil)text=notice;
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
@@ -52,8 +57,8 @@ function status(){
   if(hint.textContent!==text)hint.textContent=text;
 }
 function drawSoundRings(){
-  if(!instrument.pulses.length||!instrument.ctx)return;
-  const now=instrument.ctx.currentTime;
+  if(!instrument.pulses.length)return;
+  const now=instrument.time;
   instrument.pulses=instrument.pulses.filter(hit=>now-hit.at<.35);
   ctx.save();ctx.strokeStyle=edition==='fire'?'#ac648a':theme.ink;
   for(const hit of instrument.pulses){
@@ -164,10 +169,10 @@ canvas.addEventListener('pointerup',e=>{
 });
 // Try the native touch gestures too. Only the pointer handlers create notes.
 canvas.addEventListener('touchstart',e=>{
-  if(e.touches.length===1&&!instrument.ready())instrument.unlock();
+  if(e.touches.length===1&&(!instrument.ready()||instrument.musicBlocked))instrument.unlock();
 },{passive:true});
 canvas.addEventListener('touchend',e=>{
-  if(e.touches.length===0&&!instrument.ready())instrument.unlock();
+  if(e.touches.length===0&&(!instrument.ready()||instrument.musicBlocked))instrument.unlock();
 },{passive:true});
 function cancel(e){if(e.pointerId===pointer){instrument.cancel();penStarted=false;pointer=null;stroke=null;world.aim=null}}
 canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);
@@ -191,7 +196,18 @@ help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute(
 soundButton.addEventListener('click',()=>{
   instrument.toggleFromButton();penStarted=false;status();
 });
-resumeButton.addEventListener('click',()=>instrument.retryPlayback());
+function recoverAudio(){
+  if(!instrument.enabled||instrument.hidden)return;
+  if(!(instrument instanceof FileInstrument)){
+    instrument.visibility(true);
+    instrument=new FileInstrument(audioFailed,soundButtonState);
+  }
+  panel.hidden=true;help.setAttribute('aria-expanded','false');
+  audioError=false;blockedSince=null;penStarted=false;
+  instrument.retryPlayback();status();
+}
+resumeButton.addEventListener('click',recoverAudio);
+testButton.addEventListener('click',recoverAudio);
 document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
   instrument.reset();audioError=false;penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});

@@ -55,7 +55,7 @@ test('hiding the page cancels a pending confirmation',()=>{
 function mobileFixture(t,session){
   const calls=[];
   const player={
-    paused:true,src:'',dataset:{src:'sound/ios-playback.wav'},
+    paused:true,src:'',
     play(){calls.push('media');this.paused=false;return Promise.resolve()},
     pause(){this.paused=true;this.onpause?.()}
   };
@@ -89,29 +89,21 @@ test('iPhone selects playback in the gesture, and releases it on mute and backgr
   };
   assert.equal(session.type,'auto');
   sound.retryPlayback();assert.deepEqual(sound.notes,[8]);
-  assert.deepEqual(calls,['media','resume']);
+  assert.deepEqual(calls,['resume']);
   sound.toggleFromButton();assert.equal(session.type,'auto');
   sound.unlock();assert.equal(session.type,'auto');
   sound.toggleFromButton();sound.visibility(true);assert.equal(session.type,'auto');
   sound.visibility(false);assert.equal(session.type,'auto');
   sound.unlock();assert.equal(session.type,'playback');
 });
-test('legacy iPhone retries a denied media start on a tap and plays the pending note once',async t=>{
+test('legacy iPhone without a stream keeps the direct mix and never starts a silent file',t=>{
   const {sound,player,calls}=mobileFixture(t,undefined);
-  const play=player.play;
-  player.play=()=>Promise.reject(Error('gesture required'));
-  sound.retryPlayback();await Promise.resolve();
-  assert.equal(sound.ready(),false);assert.equal(player.src,player.dataset.src);
-  player.play=play;sound.retryPlayback();
-  assert.deepEqual(calls,['resume','media']);assert.deepEqual(sound.notes,[]);
-  player.onplaying();assert.equal(sound.ready(),true);assert.deepEqual(sound.notes,[8]);
-  sound.unlock();assert.deepEqual(calls,['resume','media']);
-  const latePlaying=player.onplaying;sound.visibility(true);latePlaying();
-  assert.equal(player.paused,true);assert.equal(sound.ready(),false);
-  assert.deepEqual(sound.notes,[8]);assert.equal(sound.loops,0);
+  sound.retryPlayback();
+  assert.equal(sound.ready(),true);assert.deepEqual(sound.notes,[8]);
+  assert.equal(player.src,'');assert.deepEqual(calls,['resume']);assert.equal(player.paused,true);
 });
-test('iPhone hands the real mix to the playing media element and has a single direct fallback',async t=>{
-  const {sound,player}=mobileFixture(t,{type:'auto'});
+test('iPhone without playback sessions hands the real mix to the playing media element and has a single direct fallback',async t=>{
+  const {sound,player}=mobileFixture(t,undefined);
   const nodes=new Set([sound.ctx.destination]),track={stopped:false,stop(){this.stopped=true}};
   const dest={stream:{getTracks:()=>[track]}};
   sound.ctx.createMediaStreamDestination=()=>dest;

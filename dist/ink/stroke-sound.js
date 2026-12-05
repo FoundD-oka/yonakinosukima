@@ -144,6 +144,7 @@
       this.clockSample={ctx,time,wall};return false;
     }
     ready(){return this.enabled&&!this.hidden&&this.ctx?.state==='running'&&!!this.buffers&&(!this.mobileOutput||this.mobileOutput.ready&&!this.clockStalled())}
+    get time(){return this.ctx?.currentTime??0}
     configure(index){
       const preset=backing[index],g=this.graph,t=this.ctx.currentTime;
       g.musicGain.gain.setValueAtTime(preset.gain,t);
@@ -368,6 +369,9 @@
     }
     start(ctx,graph){
       this.active=true;
+      // A playback-category session can send the instrument straight to the
+      // destination. Only older devices need the media-stream bridge.
+      if(this.hasSession&&!this.player){this.ready=true;return}
       if(!this.player){
         const player=document.getElementById('ios-playback');
         this.player=player;this.ctx=ctx;this.output=graph?.output;
@@ -378,22 +382,21 @@
             this.output.connect(this.streamOutput);
           }catch{this.detachStream()}
         }
-        if(!this.streamOutput)player.src=player.dataset.src;
+        if(!this.streamOutput){this.player=null;this.ready=true;return}
         player.onplaying=()=>{
           if(!this.active||player.paused)return;
           this.setDirect(false);this.ready=true;this.onChange();
         };
         player.onpause=player.onerror=()=>{
           if(!this.active||(!player.paused&&!player.error))return;
-          this.setDirect(true);this.ready=this.hasSession||!!this.streamOutput;this.onChange();
+          this.setDirect(true);this.ready=true;this.onChange();
         };
       }
-      if(this.hasSession)this.ready=true;
       if(this.player.paused){
         const attempt=++this.attempt;
         this.player.play().catch(()=>{
           if(attempt!==this.attempt||!this.active)return;
-          this.setDirect(true);this.ready=this.hasSession||!!this.streamOutput;this.onChange();
+          this.setDirect(true);this.ready=true;this.onChange();
         });
       }
     }
