@@ -4,7 +4,13 @@ const canvas=document.getElementById('playfield'),ctx=canvas.getContext('2d');
 const stage=document.getElementById('stage'),hint=document.getElementById('hint');
 const help=document.getElementById('help'),panel=document.getElementById('instructions'),soundButton=document.getElementById('audio');
 const fx=window.InkFX;
-const rig=window.InkRig?.create()||{...window.InkPuppet,kind:'canvas2d'};
+let storage;
+try{storage=window.sessionStorage}catch{}
+const edition=InkEditions.choose(storage),theme=InkEditions.editions[edition];
+document.getElementById('edition').textContent=theme.name;
+document.querySelector('[data-shot]').textContent=theme.shot;
+stage.style.setProperty('--edition-ink',theme.ink);
+const rig=window.InkRig?.create(theme)||{...window.InkPuppet,kind:'canvas2d'};
 canvas.dataset.renderer=rig.kind;
 let width=1,height=1,world,stroke=null,pointer=null,cursor=null,cursorAngle=0;
 let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,penStarted=false;
@@ -25,7 +31,7 @@ function resize(){
   const box=stage.getBoundingClientRect();width=Math.max(1,box.width);height=Math.max(1,box.height);
   const dpr=Math.min(2,window.devicePixelRatio||1);canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
   ctx.setTransform(canvas.width/width,0,0,canvas.height/height,0,0);
-  if(world){world.resize(width,height);trail=[]}else world=new InkWorld.World(width,height);
+  if(world){world.resize(width,height);trail=[]}else world=new InkWorld.World(width,height,edition);
   world.mouthLocal=p=>rig.mouth(p);if(cursor){cursor.x=clamp(cursor.x,0,width);cursor.y=clamp(cursor.y,0,height)}
 }
 function status(){
@@ -33,7 +39,7 @@ function status(){
   if(notice&&world.time<noticeUntil)text=notice;
   else if(instrument.enabled&&instrument.mobileOutput&&instrument.began&&instrument.buffers&&!instrument.ready())text='右下の「音を出す」を一度タップしてね。';
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
-  else if(world.combo>=4)text='鬼火の先に、もう一本すきまを描いてみて。';
+  else if(world.combo>=4)text=theme.shot+'の先に、もう一本すきまを描いてみて。';
   else text=world.passages?'また入口を描いてみて。':'好きなところに、入口の線を描いて。';
   if(hint.textContent!==text)hint.textContent=text;
 }
@@ -41,7 +47,7 @@ function drawSoundRings(){
   if(!instrument.pulses.length||!instrument.ctx)return;
   const now=instrument.ctx.currentTime;
   instrument.pulses=instrument.pulses.filter(hit=>now-hit.at<.35);
-  ctx.save();ctx.strokeStyle='#ac648a';
+  ctx.save();ctx.strokeStyle=edition==='fire'?'#ac648a':theme.ink;
   for(const hit of instrument.pulses){
     const age=now-hit.at;if(age<0)continue;
     const t=age/.35;ctx.globalAlpha=.50*(1-t)*(1-t);ctx.lineWidth=1.1;
@@ -80,15 +86,18 @@ function paint(){
     const a=clamp(1-dist/(r*4),0,1);if(a>0){ctx.save();ctx.fillStyle='rgba(78,60,86,'+(.075*a)+')';ctx.beginPath();
       ctx.ellipse(v.x,world.home.y+r*.91,r*(.64+.10*a),r*.073,0,0,Math.PI*2);ctx.fill();ctx.restore()}
   }
-  for(const g of world.gates)fx.gate(ctx,g,world.time,r);
-  for(const m of world.marks)if(m.kind==='eruption')fx.mark(ctx,m,world.time,r);
+  for(const g of world.gates)fx.gate(ctx,g,world.time,r,edition);
+  for(const m of world.marks)if(m.kind==='eruption')fx.mark(ctx,m,world.time,r,edition);
   if(v.visible){
     ctx.save();if(v.clip)clipAt(v.clip);drawTrail();
-    ctx.translate(v.x,v.y);ctx.rotate(v.angle);ctx.scale(r*v.sx,r*v.sy);rig.draw(ctx,v.pose);ctx.restore();
+    ctx.translate(v.x,v.y);ctx.rotate(v.angle);ctx.scale(r*v.sx,r*v.sy);
+    rig.draw(ctx,v.pose,theme);
+    if(edition!=='fire'&&v.pose.heat)InkEditions.mantle(ctx,edition,v.pose,v.pose.blow?rig.mouth(v.pose):null);
+    ctx.restore();
     if(v.clip&&fx.gateLip)fx.gateLip(ctx,v.clip,world.time,r);
   }
-  for(const o of world.orbs)fx.orb(ctx,o,world.time,r);
-  for(const m of world.marks)if(m.kind!=='eruption')fx.mark(ctx,m,world.time,r);
+  for(const o of world.orbs)fx.orb(ctx,o,world.time,r,edition);
+  for(const m of world.marks)if(m.kind!=='eruption')fx.mark(ctx,m,world.time,r,edition);
   if(stroke?.length){
     ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#4c2641';ctx.lineWidth=Math.max(1.5,r*.048);ctx.beginPath();
     for(let i=0;i<stroke.length;i++){const p=stroke[i];if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)}ctx.stroke();ctx.restore();
@@ -107,7 +116,7 @@ function advance(dt){
   const eruption=world.events.some(e=>e.kind==='eruption');
   for(const e of world.events){
     if(e.kind==='hit'&&eruption)continue;
-    instrument.accent(e.kind,e.power,{x:world.actor.x/width,y:world.actor.y/height});
+    instrument.accent(e.kind,e.power,{x:world.actor.x/width,y:world.actor.y/height},edition);
   }
   world.events.length=0;
 }

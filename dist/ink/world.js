@@ -48,8 +48,13 @@ function ballistic(a,b,duration,gravity){
 function integrate(body,g,dt){
   body.x+=body.vx*dt;body.y+=body.vy*dt+g*dt*dt*.5;body.vy+=g*dt;
 }
+const shotMotion={
+  fire:{speed:21,gravity:1.5,exitSpeed:13,exitGravity:1.25},
+  ice:{speed:17,gravity:5.8,exitSpeed:11,exitGravity:4.4},
+  thunder:{speed:33,gravity:.15,exitSpeed:19,exitGravity:.12}
+};
 class World{
-  constructor(w,h){this.width=w;this.height=h;this.reset()}
+  constructor(w,h,edition='fire'){this.width=w;this.height=h;this.shot=shotMotion[edition]||shotMotion.fire;this.reset()}
   get r(){return clamp(Math.min(this.width*.077,this.height*.132),15,86)}
   get home(){return P(this.width*.5,this.height*.67)}
   reset(){
@@ -197,16 +202,17 @@ class World{
     return P(v.x+c*x-s*y,v.y+s*x+c*y);
   }
   exhale(){
-    const p=this.mouthPoint(),toward=sub(this.focus.center,p),speed=this.r*21;
-    const t=Math.max(.07,length(toward)/speed),gravity=this.r*1.5;
+    const p=this.mouthPoint(),toward=sub(this.focus.center,p);
+    const speed=this.r*this.shot.speed;
+    const t=Math.max(.07,length(toward)/speed),gravity=this.r*this.shot.gravity;
     const v=ballistic(p,this.focus.center,t,gravity);
     this.orbs.push({x:p.x,y:p.y,vx:v.x,vy:v.y,gravity,energy:clamp(.34+.13*(this.combo-4)),age:0,
       trail:[],hops:0,ignore:0,lock:0,travel:0});this.notify('cast');
   }
   emit(g,packet){
     const r=this.r,dir=g.normal,p=plus(g.center,mul(dir,r*.17));
-    const v=mul(dir,r*(13+packet.energy*6));
-    this.orbs.push({...packet,x:p.x,y:p.y,vx:v.x,vy:v.y,gravity:r*1.25,age:0,trail:[],lock:.095,ignore:g.id,travel:0});
+    const v=mul(dir,r*(this.shot.exitSpeed+packet.energy*6));
+    this.orbs.push({...packet,x:p.x,y:p.y,vx:v.x,vy:v.y,gravity:r*this.shot.exitGravity,age:0,trail:[],lock:.095,ignore:g.id,travel:0});
     g.heat=1;g.charge=packet.energy;
     this.mark('impact',g.center,dir,packet.energy);
   }

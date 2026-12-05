@@ -269,12 +269,19 @@
       }
     }
     // Keep rare gameplay accents underneath the line performance.
-    accent(kind,power,pos){
+    accent(kind,power,pos,edition='fire'){
       if(!this.ready()||this.origin===null)return;
+      if(edition!=='fire'&&(kind==='cast'||kind==='eruption')){
+        this.elementSounds??=createElementAudio();
+        const sound=edition==='ice'?(kind==='cast'?'frost':'blizzard'):'thunder';
+        this.elementSounds.play(this.ctx,sound,this.graph.bus);
+        return;
+      }
       const id={swallow:8,pop:power>.8?22:9,land:8,cast:3,hit:5,eruption:24}[kind];
       if(id)this.play(id,when(this.ctx.currentTime,this.origin),pos,kind==='eruption'?.56:.23);
     }
     reset(){
+      this.elementSounds?.stop();
       this.previewPending=false;
       this.cancel();this.began=false;this.origin=null;this.switchedTake=null;this.pulses.length=0;this.lastSlot.clear();
       for(const s of this.backSources){try{s.stop()}catch{}}

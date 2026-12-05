@@ -139,7 +139,9 @@
     stroke(c,'#8d613d',.009);oval(c,bx+.012,by+.031,.009,.013,0,'#70503d');c.restore();
 
     hoodPath(c,r);
-    fill(c,gradient(c,-.55,-.59,.54,.36,[[0,'#a08baa'],[.16,'#837098'],[.39,'#685582'],[.63,'#51425f'],[.88,'#43344f'],[1,'#332b42']]),outline,.018);
+    const hoodStops=r.theme?[[0,r.theme.cuff],[.39,r.theme.hood],[.68,r.theme.coat],[1,'#332b42']]:
+      [[0,'#a08baa'],[.16,'#837098'],[.39,'#685582'],[.63,'#51425f'],[.88,'#43344f'],[1,'#332b42']];
+    fill(c,gradient(c,-.55,-.59,.54,.36,hoodStops),outline,.018);
     c.save();hoodPath(c,r);c.clip();
     const seamX=(1-Math.abs(r.front))*.45*(-r.side);
     if(r.front<.78){
@@ -173,7 +175,7 @@
     c.quadraticCurveTo(.149,-.060,.157,-.069);
     c.bezierCurveTo(.135,.007,.069,.096,-.014,.107);
     c.bezierCurveTo(-.096,.106,-.151,.065,-.159,-.025);
-    fill(c,gradient(c,-.05,-apex,.05,.113,[[0,'#fff3a9'],[.32,r.hot>.5?'#ffd86c':'#ffda77'],[.76,'#ed9b46'],[1,'#d87936']]));
+    fill(c,gradient(c,-.05,-apex,.05,.113,[[0,r.theme?.glint||'#fff3a9'],[.32,r.theme?.glint||(r.hot>.5?'#ffd86c':'#ffda77')],[.76,r.theme?.iris||'#ed9b46'],[1,r.theme?.ink||'#d87936']]));
     c.save();c.clip();
     const px=.012*r.aimX+.012,py=.009*r.aimY;
     c.beginPath();c.moveTo(px,py-.079);c.bezierCurveTo(px+.045,py-.04,px+.043,py+.045,px-.002,py+.082);
@@ -232,7 +234,7 @@
     c.beginPath();c.moveTo(-.397,.286);c.bezierCurveTo(-.172,.374,.183,.389,.398,.283);
     c.quadraticCurveTo(.402,.356,.32,.404);c.quadraticCurveTo(.173,.48,.043,.481);
     c.bezierCurveTo(-.13,.473,-.268,.424,-.366,.394);c.quadraticCurveTo(-.415,.359,-.397,.286);
-    fill(c,gradient(c,-.3,.264,.26,.479,[[0,'#b55b71'],[.34,'#a24964'],[.73,'#82364f'],[1,'#592a42']]),'#563047',.012);
+    fill(c,gradient(c,-.3,.264,.26,.479,[[0,r.theme?.cuff||'#b55b71'],[.34,r.theme?.scarf||'#a24964'],[.73,r.theme?.ink||'#82364f'],[1,'#592a42']]),'#563047',.012);
     c.beginPath();c.moveTo(-.278,.381);c.quadraticCurveTo(-.083,.424,.10,.425);stroke(c,'#c67c86',.011);
     if(r.front>.02){
       const x=.046*r.front+.294*r.side,y=.446;
@@ -259,8 +261,9 @@
     }
     state.time=r.time;r.drift=state.drift;r.lift=state.lift;
   }
-  function draw(c,p={}){
+  function draw(c,p={},theme){
     const r=pose(p), near=r.side>.02?-1:1;
+    r.theme=theme===globalThis.InkEditions?.editions.fire?null:theme;
     followThrough(c,r);
     c.save();c.translate(0,r.floor);c.scale(r.sx,r.sy);c.lineJoin='round';c.lineCap='round';
     tail(c,r);feet(c,r);sleeve(c,r,-near,false);body(c,r);sleeve(c,r,near,true);

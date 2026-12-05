@@ -5,19 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fcfbf7">
 <title>ヨナキのすきま</title>
-<link rel="stylesheet" href="ink/play.css?v=audio2">
+<link rel="stylesheet" href="ink/play.css?v=editions1">
 <script src="vendor/three.min.js" defer></script>
-<script src="ink/world.js" defer></script>
-<script src="ink/puppet.js" defer></script>
-<script src="ink/rig.js" defer></script>
-<script src="ink/live-effects.js" defer></script>
-<script src="ink/stroke-sound.js?v=ios-audio3" defer></script>
-<script src="ink/play.js?v=ios-audio3" defer></script>
+<script src="ink/editions.js?v=editions1" defer></script>
+<script src="ink/world.js?v=editions1" defer></script>
+<script src="ink/puppet.js?v=editions1" defer></script>
+<script src="ink/rig.js?v=editions1" defer></script>
+<script src="ink/live-effects.js?v=editions1" defer></script>
+<script src="element-audio.js?v=editions1" defer></script>
+<script src="ink/stroke-sound.js?v=editions1" defer></script>
+<script src="ink/play.js?v=editions1" defer></script>
 </head>
 <body>
 <audio id="ios-playback" loop playsinline preload="none" aria-hidden="true" data-src="sound/ios-playback.wav"></audio>
 <main>
   <div class="stage" id="stage">
+    <span id="edition"></span>
     <canvas id="playfield" tabindex="0" aria-label="ヨナキのあそび場。ドラッグで入口、次のドラッグで出口を描きます。矢印キーで位置、Rで角度、Enterでも描けます。"></canvas>
   </div>
   <footer>
@@ -30,7 +33,8 @@
   </footer>
   <aside id="instructions" hidden>
     <p>一本目で潜り、二本目から飛び出すよ。出口を逆向きに描くと、飛び出す側も逆になる。</p>
-    <p>続けてくぐるとヨナキが鬼火を吐く。飛んでいく先にもう一つすきまを描いてみて。</p>
+    <p>続けてくぐるとヨナキが<span data-shot>鬼火</span>を吐く。飛んでいく先にもう一つすきまを描いてみて。</p>
+    <p>ページを読み直すと、炎・氷・雷の別のヨナキに会えるよ。</p>
     <p>画面は横3列・縦9段の楽器。線が区画をまたぐと音色が変わるよ。横に伸ばすと音がこもり、縦に段をまたぐと連打になる。右下は伴奏の切り替え。</p>
     <p>キーボードでは矢印で移動、Rで向きを回し、Enterで線を引けるよ。</p>
     <p class="credit">音源　touch:waves ／ ksmt</p>

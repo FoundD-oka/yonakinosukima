@@ -11,11 +11,11 @@ function createElementAudio(){
     }
     voices.clear();
   }
-  function play(audio,id){
+  function play(audio,id,output=audio?.destination){
     if(!audio||audio.state!=='running')return;
     const now=audio.currentTime;
     if(audio!==owner){owner=audio;noise=null;}
-    const bus=audio.createGain();bus.gain.value=.25;bus.connect(audio.destination);
+    const bus=audio.createGain();bus.gain.value=.25;bus.connect(output);
     const voice={audio,bus,sources:new Set()};voices.add(voice);
     function envelope(src,input,delay,duration,volume,attack){
       const start=now+delay,g=audio.createGain();

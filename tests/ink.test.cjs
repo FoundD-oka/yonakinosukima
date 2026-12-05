@@ -1,6 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {World,path,intersect}=require('../dist/ink/world.js');
+require('../dist/ink/editions.js');
 const dt=1/120;
 const pt=(x,y)=>({x,y});
 function tick(w,n=1){for(let i=0;i<n;i++)w.step(dt)}
@@ -10,6 +11,35 @@ function pair(w,x=150){
   const before=w.passages;entry(w,x);w.drawLine([pt(700,180),pt(700,80)]);
   until(w,()=>w.passages===before+1);until(w,()=>w.state==='idle');
 }
+test('reloads deal all three editions, without repeating at a shuffle boundary',()=>{
+  let value='invalid JSON';
+  const storage={getItem:()=>value,setItem:(_,v)=>{value=v}};
+  for(const random of [()=>0,()=>.999,Math.random]){
+    let last=null;
+    for(let group=0;group<12;group++){
+      const batch=new Set();
+      for(let i=0;i<3;i++){
+        const id=InkEditions.choose(storage,random);
+        assert.notEqual(id,last);batch.add(id);last=id;
+      }
+      assert.deepEqual(batch,new Set(['fire','ice','thunder']));
+    }
+  }
+  assert.ok(InkEditions.editions[InkEditions.choose(undefined)]);
+});
+for(const edition of ['ice','thunder'])test(edition+' unlocks at four passages, relays through a drawn exit and clears after idle',()=>{
+  const w=new World(900,460,edition),shot=w.shot;
+  for(let i=0;i<4;i++){pair(w);assert.equal(w.fireHits,0)}
+  w.drawLine([pt(290,220),pt(290,340)]);until(w,()=>w.state==='inside');
+  assert.equal(w.focus.pending.length,1);
+  w.drawLine([pt(705,300),pt(705,200)]);tick(w);
+  const o=w.orbs[0],t=.10,x=o.x+o.vx*t,y=o.y+o.vy*t+.5*o.gravity*t*t;
+  w.drawLine([pt(x,y-30),pt(x,y+30)]);until(w,()=>w.relays===1);
+  assert.ok(w.marks.some(m=>m.kind==='eruption'));
+  until(w,()=>w.state==='inside');w.elapsedAway(5.1);
+  assert.equal(w.combo,0);assert.equal(w.orbs.length,0);assert.equal(w.marks.length,0);
+  w.reset();assert.equal(w.shot,shot);
+});
 test('a freely drawn entrance waits indefinitely for a second stroke and accepts pre-drawn exits',()=>{
   const w=new World(900,460);assert.equal(w.drawLine([pt(22,22),pt(25,23)]),false);
   entry(w);tick(w,850);assert.equal(w.state,'inside');assert.equal(w.view().visible,false);

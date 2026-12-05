@@ -90,7 +90,7 @@
     return {contour,open,heat,length,seed};
   }
   function lineAt(ring,k,sign){return ring.map(v=>({x:v.x+v.nx*v[k]*sign,y:v.y+v.ny*v[k]*sign}))}
-  function aperture(ctx,g,shape,r){
+  function aperture(ctx,g,shape,r,edition,time){
     const ring=shape.contour;
     const upper=lineAt(ring,'back',1),lower=lineAt(ring,'front',-1);
     closed(ctx,upper.concat(lower.reverse()),ink);
@@ -99,9 +99,18 @@
     const grad=ctx.createLinearGradient(middle.x-middle.nx*thick*.55,middle.y-middle.ny*thick*.55,
       middle.x+middle.nx*thick*.74,middle.y+middle.ny*thick*.74);
     const hot=ease(.04,.9,shape.heat);
-    grad.addColorStop(0,tone([70,47,75],[194,77,108],hot));grad.addColorStop(.30,tone([103,79,104],[241,151,127],hot));
-    grad.addColorStop(.64,tone([117,94,121],[255,216,149],hot));grad.addColorStop(1,tone([79,57,84],[225,116,126],hot));
+    const palette=edition==='ice'?[[48,103,135],[113,180,199],[217,250,250],[101,153,181]]:
+      edition==='thunder'?[[66,47,97],[123,105,159],[234,204,157],[97,77,130]]:
+      [[194,77,108],[241,151,127],[255,216,149],[225,116,126]];
+    grad.addColorStop(0,tone([70,47,75],palette[0],hot));grad.addColorStop(.30,tone([103,79,104],palette[1],hot));
+    grad.addColorStop(.64,tone([117,94,121],palette[2],hot));grad.addColorStop(1,tone([79,57,84],palette[3],hot));
     closed(ctx,lineAt(ring,'innerBack',1).concat(lineAt(ring,'innerFront',-1).reverse()),grad);
+    if(edition!=='fire'&&hot>.01){
+      ctx.save();ctx.clip();ctx.globalAlpha*=hot;
+      ctx.transform(-middle.ny,middle.nx,middle.nx,middle.ny,middle.x,middle.y);
+      InkEditions.interior(ctx,edition,shape.length,thick,time,shape.seed);
+      ctx.restore();
+    }
     if(shape.open>.65&&shape.length>r*1.5){
       const first=Math.floor(ring.length*.13),last=Math.ceil(ring.length*.44);
       const strand=ring.slice(first,last);
@@ -109,7 +118,7 @@
         const ridge=strand.map(v=>({x:v.x+v.nx*(v.innerBack+.25*v.edge),y:v.y+v.ny*(v.innerBack+.25*v.edge)}));
         const inner=strand.map((v,i)=>{const a=Math.sin(Math.PI*i/(strand.length-1));
           return {x:v.x+v.nx*(v.innerBack+.25*v.edge-a*Math.min(.9,r*.014)),y:v.y+v.ny*(v.innerBack+.25*v.edge-a*Math.min(.9,r*.014))}});
-        closed(ctx,ridge.concat(inner.reverse()),hot>.5?'#f5ad8b':'#ad949f');
+        closed(ctx,ridge.concat(inner.reverse()),hot>.5?tone(palette[1],palette[2],.55):'#ad949f');
       }
     }
   }
@@ -160,13 +169,15 @@
     filament(knots,Math.max(.85,sq*.32),'#58435e');filament(knots,Math.max(.5,sq*.15),'#f9e1c6');
     if(phase>.5)filament([knots[2],p(.48,-1.1),p(.59,-1.7)],Math.max(.6,sq*.25),'#80667f');
   }
-  function gate(ctx,g,time,r){
+  function gate(ctx,g,time,r,edition='fire'){
     const alpha=clamp(g.alpha??1);if(!alpha)return;
     const shape=rim(g,r,time);if(!shape)return;
     ctx.save();ctx.globalAlpha*=alpha;
-    aperture(ctx,g,shape,r);flameJet(ctx,g,time,r,shape);
+    aperture(ctx,g,shape,r,edition,time);
+    if(edition==='fire')flameJet(ctx,g,time,r,shape);
+    else InkEditions.vent(ctx,edition,g,time,r,shape);
     const charge=clamp(g.charge||0);
-    if(charge>.55&&g.center&&shape.open>.12){
+    if(edition==='fire'&&charge>.55&&g.center&&shape.open>.12){
       const cycle=(time*2.24+hash(shape.seed))%1;
       if(cycle<.3){
         const which=Math.floor(time*2.24+hash(shape.seed)),ring=shape.contour;
@@ -185,7 +196,8 @@
     closed(ctx,lineAt(ring,'front',-1).concat(lineAt(ring,'innerFront',-1).reverse()),ink);ctx.restore();
   }
 
-  function orb(ctx,o,time,r){
+  function orb(ctx,o,time,r,edition='fire'){
+    if(edition!=='fire')return InkEditions.projectile(ctx,edition,o,r);
     const energy=clamp(o.energy??.5),seed=numeric(o.seed??1),age=o.age||0;
     const radius=r*(.118+.068*energy)*(1+.045*Math.sin(age*33+seed));
     const trail=(o.trail||[]).slice(-18);
@@ -315,12 +327,13 @@
       }
     }
   }
-  function mark(ctx,m,time,r){
+  function mark(ctx,m,time,r,edition='fire'){
     const life=Math.max(.001,m.life??1),t=clamp(m.age/life),power=clamp(m.power??.5);
     if(t>=1)return;
     const n=vector(m.nx||0,m.ny||0,0,-1),seed=numeric(m.seed);
     ctx.save();ctx.translate(m.x,m.y);ctx.transform(-n.y,n.x,-n.x,-n.y,0,0);
-    switch(m.kind){
+    if(edition!=='fire'&&m.kind!=='puff')InkEditions.mark(ctx,edition,m.kind,t,r,power,seed);
+    else switch(m.kind){
       case 'eruption': flare(ctx,t,r,power,seed);break;
       case 'puff': dust(ctx,t,r,power,seed);break;
       case 'spark':

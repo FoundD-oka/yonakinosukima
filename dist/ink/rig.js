@@ -57,18 +57,18 @@
   `;
   const cloth=`
     varying vec3 N; varying vec3 P; varying vec2 track;
-    uniform vec3 pigment; uniform float heat;
+    uniform vec3 pigment; uniform float heat; uniform vec3 rimLight;
     vec3 velvet(vec3 base){
       vec3 n=normalize(N);vec3 l=normalize(vec3(-.55,.85,.74));
       float key=dot(n,l), rim=pow(1.-max(0.,n.z),2.);
       float nap=.0027*sin((P.y*9.+P.x*4.+sin(P.z*12.))*24.);
       return base*(.66+.355*(key*.5+.5)+.065*smoothstep(-.1,.23,key))
              +vec3(.123,.112,.16)*rim*(.54+.46*max(0.,key))
-             +vec3(.13,.031,.043)*heat*rim+nap;
+             +rimLight*heat*rim+nap;
     }
   `;
   const facePaint=`
-    uniform vec2 gaze;uniform float blink, grin, blow, effort, cheek, notice;
+    uniform vec2 gaze;uniform float blink, grin, blow, effort, cheek, notice;uniform vec3 iris, glint;
     float square(float x){return x*x;}
     float fillEdge(float sdf){return 1.-smoothstep(-.009,.009,sdf);}
     float diamond(vec2 v,vec2 r){return abs(v.x)/r.x+abs(v.y)/r.y;}
@@ -105,7 +105,7 @@
       float top=sqrt(k)*(.88+.14*side+.09*grin+side*notice*.17),low=-pow(k,.74)*(.95+.06*side);
       float eyeD=max(abs(x)-1.,max(ey-top,low-ey));
       float irisMask=1.-smoothstep(-.045,.045,eyeD);
-      vec3 lightEye=mix(vec3(1.,.633,.181),vec3(1.,.911,.523),clamp(ey*.6+.48+.12*heat,0.,1.));
+      vec3 lightEye=mix(iris,glint,clamp(ey*.6+.48+.12*heat,0.,1.));
       float pupil=length(vec2((x-.21*gaze.x)/.20,(ey-.09+.20*gaze.y)/.83));
       lightEye=mix(lightEye,vec3(.152,.091,.145),1.-smoothstep(.9,1.05,pupil));
       float shine=length(vec2((x-.21*gaze.x+.06)/.092,(ey-.43+.20*gaze.y)/.19));
@@ -147,7 +147,7 @@
     return new T.Vector3((c>>16)/255,((c>>8)&255)/255,(c&255)/255);
   }
   function textile(T,color,face=false){
-    const uniforms={pigment:{value:srgb(T,color)},heat:{value:0}};
+    const uniforms={pigment:{value:srgb(T,color)},heat:{value:0},rimLight:{value:srgb(T,'#21080b')}};
     if(face)Object.assign(uniforms,{gaze:{value:new T.Vector2()},blink:{value:0},grin:{value:0},blow:{value:0},effort:{value:0},cheek:{value:0},notice:{value:0},fold:{value:new T.Vector2()}});
     return new T.ShaderMaterial({side:T.DoubleSide,uniforms,vertexShader:face ? vertex.replace('void main()', 'uniform vec2 fold; void main()').replace('projectionMatrix*modelViewMatrix*vec4(position,1.)','projectionMatrix*modelViewMatrix*vec4(position+vec3(fold*smoothstep(.59,1.49,uv.y),0.),1.)') : vertex,
       fragmentShader:cloth+(face?facePaint:'void main(){gl_FragColor=vec4(velvet(pigment),1.);}')});
@@ -219,7 +219,7 @@
       squat:cap('crouch'),grin:cap('grin'),effort:cap('effort'),blink:cap('blink'),blow:cap('blow'),
       notice:cap('notice'),charge:cap('charge'),heat:cap('heat'),vy:cap('localVy',-30,30),vx:cap('localVx',-30,30)};
   }
-  function createWebGL(T,canvas){
+  function createWebGL(T,canvas,theme){
     const renderer=new T.WebGLRenderer({canvas,alpha:true,antialias:true,premultipliedAlpha:true,powerPreference:'low-power'});
     renderer.setClearColor(0,0);renderer.setPixelRatio(1);renderer.setSize(380,380,false);
     const scene=new T.Scene(),camera=new T.OrthographicCamera(-extent,extent,extent,-extent,.1,15);
@@ -236,9 +236,10 @@
     };
     const pipe=(parent,name,points,radii,mat,sides,steps)=>mesh(parent,name,sweep(T,points,radii,sides,steps),mat);
     const model=group(scene,'Yonaki'),torso=group(model,'Body turn'),head=group(torso,'Articulated hood');
-    const hood=textile(T,'#695580',true),coat=textile(T,'#55415f'),sleeve=textile(T,'#60496f');
+    const hood=textile(T,theme.hood,true),coat=textile(T,theme.coat),sleeve=textile(T,theme.sleeve);
+    hood.uniforms.iris={value:srgb(T,theme.iris)};hood.uniforms.glint={value:srgb(T,theme.glint)};
     const glove=textile(T,'#33293e'),toe=textile(T,'#40334d'),liner=textile(T,'#713948');
-    const red=textile(T,'#a34252'),ribbon=textile(T,'#bd6171'),brass=metal(T);
+    const red=textile(T,theme.scarf),ribbon=textile(T,theme.cuff),brass=metal(T);
     mesh(head,'One-piece hooked hood and shadow mask',hoodGeometry(T),hood);
     const bell=group(head,'Swinging bell');bell.position.set(.846,.724,-.079);
     pipe(bell,'Stitched cord',[[0,0,0],[.004,-.044,0],[-.002,-.074,.01]],[[.016],[.011],[.015]],coat,12,8);
@@ -285,6 +286,7 @@
       limbs.push({shoulder,hip,paw,sign});
     }
     const fabric=[hood,coat,sleeve,glove,toe,liner,red,ribbon,tailMat,tailLight];
+    for(const m of fabric)m.uniforms.rimLight.value=srgb(T,theme.rim);
     function spine(p){
       const breath=Math.sin(p.time*3.2);
       model.scale.set(1+.088*p.squat+.026*p.blow,1-.125*p.squat+.009*breath,1+.037*p.squat);
@@ -328,7 +330,7 @@
     canvas.addEventListener('webglcontextrestored',()=>{lost=false;elapsed=null});
     return {kind:'webgl',renderer,model,scene,camera,
       draw(ctx,raw={}){
-        if(lost){globalThis.InkPuppet.draw(ctx,raw);return}
+        if(lost){globalThis.InkPuppet.draw(ctx,raw,theme);return}
         pose(read(raw));renderer.render(scene,camera);ctx.drawImage(canvas,-extent,-extent,2*extent,2*extent);
       },
       mouth(raw={}){
@@ -346,8 +348,8 @@
       }
     };
   }
-  function create(){
-    try{return createWebGL(globalThis.THREE,document.createElement('canvas'))}
+  function create(theme=InkEditions.editions.fire){
+    try{return createWebGL(globalThis.THREE,document.createElement('canvas'),theme)}
     catch(error){const puppet=globalThis.InkPuppet;if(!puppet)throw error;
       return {kind:'canvas2d',model:null,scene:null,camera:null,renderer:null,reason:String(error),draw:puppet.draw,mouth:puppet.mouth,dispose(){}};
     }
