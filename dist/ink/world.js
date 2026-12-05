@@ -50,7 +50,7 @@ function integrate(body,g,dt){
 }
 const shotMotion={
   fire:{speed:21,gravity:1.5,exitSpeed:13,exitGravity:1.25},
-  ice:{speed:17,gravity:5.8,exitSpeed:11,exitGravity:4.4},
+  ice:{speed:17,gravity:5.8,exitSpeed:11,exitGravity:4.4,eruptionLife:1.62},
   thunder:{speed:33,gravity:.15,exitSpeed:19,exitGravity:.12}
 };
 class World{
@@ -193,7 +193,7 @@ class World{
     Object.assign(this.actor,this.home,{vx:0,vy:0});this.arc=null;this.spin=0;this.set('land');this.notify('land',.3);
   }
   mark(kind,p,n,power){
-    const life=kind==='eruption'?1.12:kind==='puff'?.52:.43;
+    const life=kind==='eruption'?(this.shot.eruptionLife??1.12):kind==='puff'?.52:.43;
     this.marks.push({kind,x:p.x,y:p.y,nx:n.x,ny:n.y,age:0,life,seed:++this.seq*.723,power});
     if(this.marks.length>90)this.marks.shift();
   }
