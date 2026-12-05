@@ -11,6 +11,7 @@
 <script src="ink/puppet.js" defer></script>
 <script src="ink/rig.js" defer></script>
 <script src="ink/live-effects.js" defer></script>
+<script src="ink/stroke-sound.js" defer></script>
 <script src="ink/play.js" defer></script>
 </head>
 <body>
@@ -22,14 +23,16 @@
     <p id="hint" role="status">好きなところに、入口の線を描いて。</p>
     <nav aria-label="あそび場の操作">
       <button id="help" aria-expanded="false" aria-controls="instructions">遊び方</button>
-      <button id="audio" aria-label="音をオンにする" aria-pressed="false" title="音をオンにする"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="m16 9 5 6m0-6-5 6"/></svg></button>
+      <button id="audio" aria-label="音をオフにする" aria-pressed="true" title="音をオフにする"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14"/></svg></button>
       <button id="restart" aria-label="はじめから遊ぶ" title="はじめから遊ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9a8 8 0 1 1-.3 6M4.3 4.7v4.7H9"/></svg></button>
     </nav>
   </footer>
   <aside id="instructions" hidden>
     <p>一本目で潜り、二本目から飛び出すよ。出口を逆向きに描くと、飛び出す側も逆になる。</p>
     <p>続けてくぐるとヨナキが鬼火を吐く。飛んでいく先にもう一つすきまを描いてみて。</p>
+    <p>画面は横3列・縦9段の楽器。線が区画をまたぐと音色が変わるよ。横に伸ばすと音がこもり、縦に段をまたぐと連打になる。右下は伴奏の切り替え。</p>
     <p>キーボードでは矢印で移動、Rで向きを回し、Enterで線を引けるよ。</p>
+    <p class="credit">音源　touch:waves ／ ksmt</p>
   </aside>
   <noscript>このゲームはJavaScriptを有効にすると遊べます。</noscript>
 </main>

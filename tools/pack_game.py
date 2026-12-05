@@ -2,6 +2,8 @@
 from pathlib import Path
 from html.parser import HTMLParser
 import re
+import base64
+import json
 
 root = Path(__file__).resolve().parents[1]
 dist = root / "dist"
@@ -17,6 +19,13 @@ for source in scripts:
     bundled.append("<script>\n" + code + "\n</script>")
 page = re.sub(r'<script src="[^"]+" defer></script>\n', "", page)
 page = page.replace('<link rel="stylesheet" href="ink/play.css">', "<style>\n" + (dist / "ink/play.css").read_text() + "\n</style>")
+# Embed the exact MP3 files so file:// play never needs a fetch or a server.
+samples = sorted((dist / "sound").glob("*.mp3"))
+bank = {p.stem: base64.b64encode(p.read_bytes()).decode("ascii") for p in samples}
+expected = {f"tw{i}" for i in range(1, 27)} | {f"back_tr{i}" for i in range(1, 5)}
+if bank.keys() != expected:
+    raise ValueError("Incomplete touch:waves sample bank")
+bundled.insert(0, '<script type="application/json" id="stroke-bank">' + json.dumps(bank, separators=(",", ":")) + "</script>")
 page = page.replace("</body>", "\n".join(bundled) + "\n</body>")
 class EmbeddedOnly(HTMLParser):
     def handle_starttag(self, tag, attrs):

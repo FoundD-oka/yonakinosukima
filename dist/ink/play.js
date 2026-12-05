@@ -7,7 +7,18 @@ const fx=window.InkFX;
 const rig=window.InkRig?.create()||{...window.InkPuppet,kind:'canvas2d'};
 canvas.dataset.renderer=rig.kind;
 let width=1,height=1,world,stroke=null,pointer=null,cursor=null,cursorAngle=0;
-let lastStamp=null,carry=0,hiddenStamp=null,trail=[],sound=false,audio=null,noise=null,notice='',noticeUntil=0;
+let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,penStarted=false;
+const instrument=new StrokeSound.Instrument(()=>{
+  notice='音を準備できなかったよ。スピーカーボタンで再試行してね。';noticeUntil=(world?.time||0)+4;
+  if(world)status();
+});
+try{instrument.enabled=localStorage.getItem('yonaki-muted')!=='1'}catch{}
+function soundButtonState(){
+  const on=instrument.enabled,label=on?'音をオフにする':'音をオンにする';
+  soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(on));
+  document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
+}
+soundButtonState();
 const fixed=1/120,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 function resize(){
   const box=stage.getBoundingClientRect();width=Math.max(1,box.width);height=Math.max(1,box.height);
@@ -24,21 +35,17 @@ function status(){
   else text=world.passages?'また入口を描いてみて。':'好きなところに、入口の線を描いて。';
   if(hint.textContent!==text)hint.textContent=text;
 }
-function beep(kind,power){
-  if(!sound||!audio||audio.state!=='running')return;
-  const note={draw:[530,810,.055,.055],jump:[245,575,.14,.11],swallow:[385,73,.19,.14],peek:[295,477,.11,.075],
-    pop:[170,650,.13,.13],land:[135,62,.083,.085],cast:[310,75,.23,.16],hit:[590,115,.19,.15],eruption:[135,34,.46,.22]}[kind];
-  if(!note)return;const [start,end,duration,gain]=note,t=audio.currentTime;
-  const volume=audio.createGain(),osc=audio.createOscillator();osc.type=kind==='hit'?'triangle':'sine';
-  osc.frequency.setValueAtTime(start,t);osc.frequency.exponentialRampToValueAtTime(end,t+duration);
-  volume.gain.setValueAtTime(.0001,t);volume.gain.exponentialRampToValueAtTime(gain*(.55+.45*power),t+.009);volume.gain.exponentialRampToValueAtTime(.0001,t+duration);
-  osc.connect(volume);volume.connect(audio.destination);osc.start(t);osc.stop(t+duration+.01);osc.onended=()=>{osc.disconnect();volume.disconnect()};
-  if(['cast','hit','eruption'].includes(kind)){
-    const src=audio.createBufferSource(),filter=audio.createBiquadFilter(),env=audio.createGain();src.buffer=noise;
-    filter.type='lowpass';filter.frequency.setValueAtTime(kind==='eruption'?2300:3500,t);filter.frequency.exponentialRampToValueAtTime(210,t+duration);
-    env.gain.setValueAtTime(.16*power,t);env.gain.exponentialRampToValueAtTime(.0001,t+duration);
-    src.connect(filter).connect(env).connect(audio.destination);src.start(t);src.stop(t+duration);src.onended=()=>{src.disconnect();filter.disconnect();env.disconnect()};
+function drawSoundRings(){
+  if(!instrument.pulses.length||!instrument.ctx)return;
+  const now=instrument.ctx.currentTime;
+  instrument.pulses=instrument.pulses.filter(hit=>now-hit.at<.35);
+  ctx.save();ctx.strokeStyle='#ac648a';
+  for(const hit of instrument.pulses){
+    const age=now-hit.at;if(age<0)continue;
+    const t=age/.35;ctx.globalAlpha=.50*(1-t)*(1-t);ctx.lineWidth=1.1;
+    ctx.beginPath();ctx.arc(hit.x*width,hit.y*height,2+t*world.r*.46,0,Math.PI*2);ctx.stroke();
   }
+  ctx.restore();
 }
 function clipAt(g){
   const pts=g.points,i=g.contactIndex,t=g.tangent,n=g.normal,far=(width+height)*3;
@@ -84,6 +91,7 @@ function paint(){
     ctx.save();ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#4c2641';ctx.lineWidth=Math.max(1.5,r*.048);ctx.beginPath();
     for(let i=0;i<stroke.length;i++){const p=stroke[i];if(i)ctx.lineTo(p.x,p.y);else ctx.moveTo(p.x,p.y)}ctx.stroke();ctx.restore();
   }
+  drawSoundRings();
   if(cursor){
     const [a,b]=keyboardLine();ctx.save();ctx.strokeStyle='#967b8e';ctx.setLineDash([4,4]);ctx.lineWidth=1.3;
     ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();ctx.restore();
@@ -94,7 +102,12 @@ function advance(dt){
   const before=world.state;world.step(dt);
   if(before!==world.state||!['jump','out'].includes(world.state))trail=[];
   else{trail.push({x:world.actor.x,y:world.actor.y});if(trail.length>(world.lastEntryStyle==='shadowDash'&&world.state==='jump'?25:11))trail.shift()}
-  for(const e of world.events)beep(e.kind,e.power);world.events.length=0;
+  const eruption=world.events.some(e=>e.kind==='eruption');
+  for(const e of world.events){
+    if(e.kind==='hit'&&eruption)continue;
+    instrument.accent(e.kind,e.power,{x:world.actor.x/width,y:world.actor.y/height});
+  }
+  world.events.length=0;
 }
 function frame(stamp){
   if(!document.hidden){
@@ -108,24 +121,29 @@ function append(p){
   const prev=stroke.at(-1);if(prev&&Math.hypot(p.x-prev.x,p.y-prev.y)<1.4)return;
   if(stroke.length>=1800)stroke=stroke.filter((_,i)=>i%2===0);
   stroke.push(p);world.aim=p;
+  const first=stroke[0];
+  if(!penStarted&&Math.hypot(p.x-first.x,p.y-first.y)>=4){
+    instrument.begin(first.x/width,first.y/height,width);penStarted=true;
+    for(const v of stroke.slice(1))instrument.move(v.x/width,v.y/height,width);
+  }else if(penStarted)instrument.move(p.x/width,p.y/height,width);
   if(stroke.length>1&&Math.hypot(p.x-stroke[0].x,p.y-stroke[0].y)>=12)world.noteDrawing();
 }
 function commit(points){
   const ok=world.drawLine(points);notice=ok?'':'指を少しすべらせて、線を一本描いて。';noticeUntil=world.time+1.1;
-  if(!ok)world.aim=null;status();
+  if(!ok)world.aim=null;status();return ok;
 }
 canvas.addEventListener('pointerdown',e=>{
   if(!e.isPrimary||e.button!==0||pointer!==null)return;e.preventDefault();pointer=e.pointerId;stroke=[];cursor=null;
-  canvas.setPointerCapture(pointer);append(position(e));
+  penStarted=false;instrument.unlock();canvas.setPointerCapture(pointer);append(position(e));
 });
 canvas.addEventListener('pointermove',e=>{
   if(e.pointerId!==pointer)return;for(const v of [...(e.getCoalescedEvents?.()||[]),e])append(position(v));
 });
 canvas.addEventListener('pointerup',e=>{
-  if(e.pointerId!==pointer)return;append(position(e));const p=stroke;stroke=null;pointer=null;
+  if(e.pointerId!==pointer)return;instrument.unlock();append(position(e));instrument.end();penStarted=false;const p=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);commit(p);
 });
-function cancel(e){if(e.pointerId===pointer){pointer=null;stroke=null;world.aim=null}}
+function cancel(e){if(e.pointerId===pointer){instrument.cancel();penStarted=false;pointer=null;stroke=null;world.aim=null}}
 canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);
 function keyboardLine(){
   const half=Math.min(width*.11,world.r*1.65),dx=Math.cos(cursorAngle)*half,dy=Math.sin(cursorAngle)*half;
@@ -134,27 +152,27 @@ function keyboardLine(){
 canvas.addEventListener('keydown',e=>{
   if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter',' ','r','R'].includes(e.key)||pointer!==null)return;
   e.preventDefault();cursor??={x:width*(world.nextExit?.70:.28),y:height*.60};
-  if(e.key==='Enter'||e.key===' '){if(!e.repeat){commit(keyboardLine());cursor=null}return}
+  if(e.key==='Enter'||e.key===' '){if(!e.repeat){
+    instrument.unlock();const points=keyboardLine();
+    if(commit(points)){const [a,b]=points;instrument.begin(a.x/width,a.y/height,width);instrument.move(b.x/width,b.y/height,width);instrument.end()}
+    cursor=null;
+  }return}
   if(e.key.toLowerCase()==='r'){cursorAngle+=Math.PI/4;return}
   cursor.x=clamp(cursor.x+({'ArrowLeft':-1,'ArrowRight':1}[e.key]||0)*world.r*.45,2,width-2);
   cursor.y=clamp(cursor.y+({'ArrowUp':-1,'ArrowDown':1}[e.key]||0)*world.r*.45,2,height-2);world.aim=cursor;
 });
 help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute('aria-expanded',String(!panel.hidden))});
-soundButton.addEventListener('click',async()=>{
-  sound=!sound;const label=sound?'音をオフにする':'音をオンにする';soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(sound));
-  document.getElementById('wave').setAttribute('d',sound?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
-  if(!sound){if(audio)await audio.suspend();return}
-  const A=window.AudioContext||window.webkitAudioContext;if(!A)return;
-  if(!audio){audio=new A();noise=audio.createBuffer(1,Math.ceil(audio.sampleRate*.6),audio.sampleRate);const s=noise.getChannelData(0);
-    for(let i=0;i<s.length;i++)s[i]=Math.random()*2-1}
-  await audio.resume();beep('draw',.5);
+soundButton.addEventListener('click',()=>{
+  instrument.mute(!instrument.enabled);penStarted=false;soundButtonState();
+  try{localStorage.setItem('yonaki-muted',instrument.enabled?'0':'1')}catch{}
 });
 document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
-  world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
+  instrument.reset();penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
 });
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
+  instrument.visibility(document.hidden);
+  if(document.hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
   else if(hiddenStamp!==null){world.elapsedAway((Date.now()-hiddenStamp)/1000);hiddenStamp=null;lastStamp=null;paint()}
 });
 new ResizeObserver(resize).observe(stage);resize();paint();requestAnimationFrame(frame);
