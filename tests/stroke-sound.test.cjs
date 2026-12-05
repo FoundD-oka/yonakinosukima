@@ -15,10 +15,18 @@ class AudioButtonFixture extends StrokeSound.Instrument{
     this.ctx={state:'suspended',currentTime:1,suspend:async()=>{this.ctx.state='suspended'}};
   }
 }
-test('sound button retries while blocked, then plays one confirmation without accompaniment',()=>{
+test('sound starts enabled, can be muted before the first stroke, and stays muted across tab switches',()=>{
   const sound=new AudioButtonFixture();
-  assert.equal(sound.ready(),false);
-  sound.toggleFromButton();sound.toggleFromButton();
+  assert.equal(sound.enabled,true);assert.equal(sound.ready(),false);
+  sound.toggleFromButton();sound.visibility(true);sound.visibility(false);
+  sound.retryPlayback();sound.begin(.1,.02,500);sound.end();
+  assert.equal(sound.enabled,false);assert.equal(sound.previewPending,false);
+  assert.equal(sound.began,false);assert.deepEqual(sound.queued,[]);
+  assert.equal(new AudioButtonFixture().enabled,true);
+});
+test('unmute and retry while blocked play one confirmation without accompaniment',()=>{
+  const sound=new AudioButtonFixture();
+  sound.toggleFromButton();sound.toggleFromButton();sound.retryPlayback();
   assert.equal(sound.enabled,true);
   sound.ctx.state='running';sound.flush();
   assert.deepEqual(sound.notes,[]);
@@ -31,13 +39,13 @@ test('sound button retries while blocked, then plays one confirmation without ac
 });
 test('a stroke awaiting unlock plays its own note and starts the accompaniment only once',()=>{
   const sound=new AudioButtonFixture();
-  sound.begin(.1,.02,500);sound.end();sound.toggleFromButton();
+  sound.begin(.1,.02,500);sound.end();sound.retryPlayback();
   sound.buffers=new Map();sound.ctx.state='running';sound.flush();sound.flush();
   assert.deepEqual(sound.notes,[1]);assert.equal(sound.loops,1);
 });
 test('hiding the page cancels a pending confirmation',()=>{
   const sound=new AudioButtonFixture();
-  sound.toggleFromButton();sound.visibility(true);sound.visibility(false);
+  sound.retryPlayback();sound.visibility(true);sound.visibility(false);
   sound.buffers=new Map();sound.ctx.state='running';sound.flush();
   assert.deepEqual(sound.notes,[]);assert.equal(sound.loops,0);
 });
@@ -80,7 +88,7 @@ test('iPhone selects playback in the gesture, and releases it on mute and backgr
     calls.push('resume');sound.ctx.state='running';
   };
   assert.equal(session.type,'auto');
-  sound.toggleFromButton();assert.deepEqual(sound.notes,[8]);
+  sound.retryPlayback();assert.deepEqual(sound.notes,[8]);
   assert.deepEqual(calls,['media','resume']);
   sound.toggleFromButton();assert.equal(session.type,'auto');
   sound.unlock();assert.equal(session.type,'auto');
@@ -92,9 +100,9 @@ test('legacy iPhone retries a denied media start on a tap and plays the pending 
   const {sound,player,calls}=mobileFixture(t,undefined);
   const play=player.play;
   player.play=()=>Promise.reject(Error('gesture required'));
-  sound.toggleFromButton();await Promise.resolve();
+  sound.retryPlayback();await Promise.resolve();
   assert.equal(sound.ready(),false);assert.equal(player.src,player.dataset.src);
-  player.play=play;sound.toggleFromButton();
+  player.play=play;sound.retryPlayback();
   assert.deepEqual(calls,['resume','media']);assert.deepEqual(sound.notes,[]);
   player.onplaying();assert.equal(sound.ready(),true);assert.deepEqual(sound.notes,[8]);
   sound.unlock();assert.deepEqual(calls,['resume','media']);
@@ -131,7 +139,7 @@ test('the next gesture recovers an interrupted or frozen context with the origin
   assert.equal(first.state,'closed');assert.notEqual(sound.ctx,first);assert.equal(sound.buffers,bank);
   assert.deepEqual(sound.notes,[13]);assert.equal(sound.loops,1);
   const second=sound.ctx;sound.clockSample={ctx:second,time:second.currentTime,wall:performance.now()-900};
-  assert.equal(sound.ready(),false);sound.toggleFromButton();
+  assert.equal(sound.ready(),false);sound.retryPlayback();
   assert.equal(second.state,'closed');assert.equal(sound.enabled,true);
   assert.deepEqual(sound.notes,[13,8]);
 });

@@ -18,7 +18,8 @@ footer{width:min(100%,1700px);display:flex;justify-content:space-between;align-i
 button{font:inherit;font-size:.88rem;border:0;background:transparent;color:#513b49;cursor:pointer;min-width:44px;min-height:44px;padding:0 11px;border-radius:24px}
 button:hover,button:focus-visible,button[aria-expanded=true]{background:#efe9e6}button:focus-visible{outline:1px solid #6b4c64}
 button svg{display:block;width:20px;height:20px;margin:auto;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-#audio{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}#audio-label:empty{display:none}
+#audio{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+#resume-audio{text-decoration:underline;text-underline-offset:.2em}
 #instructions{position:absolute;z-index:1;right:clamp(12px,4vw,60px);bottom:calc(13svh + 22px);width:min(360px,calc(100vw - 28px));padding:17px 21px;border:1px solid #d9cfd4;border-radius:12px;background:#fcfbf7;box-shadow:0 7px 26px #47233e13}
 #instructions p+p{margin-top:9px}[hidden]{display:none!important}
 @media(max-width:600px){.stage{height:76svh}footer{padding:2px 10px 2px 14px}#hint{font-size:.81rem}nav{gap:0}button{padding:0 7px}}
@@ -39,9 +40,10 @@ button svg{display:block;width:20px;height:20px;margin:auto;fill:none;stroke:cur
   </div>
   <footer>
     <p id="hint" role="status">好きなところに、入口の線を描いて。</p>
+    <button id="resume-audio" hidden>タップして音を再開</button>
     <nav aria-label="あそび場の操作">
       <button id="help" aria-expanded="false" aria-controls="instructions">遊び方</button>
-      <button id="audio" aria-label="音を出す" aria-pressed="false" title="音を出す"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="m16 9 5 6m0-6-5 6"/></svg><span id="audio-label">音を出す</span></button>
+      <button id="audio" aria-label="音声" aria-pressed="true" title="音を消す"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z"/><path id="wave" d="M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14"/></svg><span id="audio-label">音声オン</span></button>
       <button id="restart" aria-label="はじめから遊ぶ" title="はじめから遊ぶ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9a8 8 0 1 1-.3 6M4.3 4.7v4.7H9"/></svg></button>
     </nav>
   </footer>
@@ -2673,12 +2675,14 @@ function createElementAudio(){
         g.send.connect(g.delay);g.delay.connect(g.wet);g.delay.connect(g.feedback).connect(g.delay);
       }
     }
+    retryPlayback(){
+      if(!this.enabled||this.hidden)return;
+      this.previewPending=true;this.unlock();
+    }
     toggleFromButton(){
-      if(this.ready()){
-        this.enabled=false;this.reset();this.stopPlayback();
-      }else{
-        this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
-      }
+      this.enabled=!this.enabled;
+      if(this.enabled)this.retryPlayback();
+      else{this.reset();this.stopPlayback()}
       this.onChange?.();
     }
     releaseMobileContext(){
@@ -2791,6 +2795,7 @@ function createElementAudio(){
 const canvas=document.getElementById('playfield'),ctx=canvas.getContext('2d');
 const stage=document.getElementById('stage'),hint=document.getElementById('hint');
 const help=document.getElementById('help'),panel=document.getElementById('instructions'),soundButton=document.getElementById('audio');
+const resumeButton=document.getElementById('resume-audio');
 const fx=window.InkFX;
 let storage;
 try{storage=window.sessionStorage}catch{}
@@ -2803,15 +2808,15 @@ const rig=window.InkRig?.create(theme)||{...window.InkPuppet,kind:'canvas2d'};
 canvas.dataset.renderer=rig.kind;
 let width=1,height=1,world,stroke=null,pointer=null,cursor=null,cursorAngle=0;
 let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,penStarted=false;
+let audioError=false,blockedSince=null;
 const instrument=new StrokeSound.Instrument(()=>{
-  notice='音を準備できなかったよ。スピーカーボタンで再試行してね。';noticeUntil=(world?.time||0)+4;
+  audioError=true;
   if(world)status();
 },soundButtonState);
-try{instrument.enabled=localStorage.getItem('yonaki-muted')!=='1'}catch{}
 function soundButtonState(){
-  const on=instrument.ready(),label=on?'音を消す':'音を出す';
-  soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(on));
-  document.getElementById('audio-label').textContent=on?'':label;
+  const on=instrument.enabled;
+  soundButton.title=on?'音を消す':'音を出す';soundButton.setAttribute('aria-pressed',String(on));
+  document.getElementById('audio-label').textContent=on?'音声オン':'音声オフ';
   document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
 }
 soundButtonState();
@@ -2824,9 +2829,15 @@ function resize(){
   world.mouthLocal=p=>rig.mouth(p);if(cursor){cursor.x=clamp(cursor.x,0,width);cursor.y=clamp(cursor.y,0,height)}
 }
 function status(){
+  const canRetry=instrument.enabled&&!instrument.hidden&&!instrument.ready();
+  if(!canRetry)audioError=false;
+  const waiting=canRetry&&(audioError||(instrument.began||instrument.previewPending)&&instrument.buffers);
+  if(waiting)blockedSince??=world.time;
+  else blockedSince=null;
+  const showRetry=blockedSince!==null&&world.time-blockedSince>=.6;
+  if(hint.hidden!==showRetry){hint.hidden=showRetry;resumeButton.hidden=!showRetry}
   let text;
   if(notice&&world.time<noticeUntil)text=notice;
-  else if(instrument.enabled&&instrument.mobileOutput&&instrument.began&&instrument.buffers&&!instrument.ready())text='右下の「音を出す」を一度タップしてね。';
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
   else if(world.combo>=4)text=theme.shot+'の先に、もう一本すきまを描いてみて。';
   else text=world.passages?'また入口を描いてみて。':'好きなところに、入口の線を描いて。';
@@ -2943,8 +2954,10 @@ canvas.addEventListener('pointerup',e=>{
   if(e.pointerId!==pointer)return;instrument.unlock();append(position(e));instrument.end();penStarted=false;const p=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);commit(p);
 });
-// A stationary touchend can authorize audio on Safari even when the preceding
-// pointer events for a drag did not. Leave all drawing to the pointer handlers.
+// Try the native touch gestures too. Only the pointer handlers create notes.
+canvas.addEventListener('touchstart',e=>{
+  if(e.touches.length===1&&!instrument.ready())instrument.unlock();
+},{passive:true});
 canvas.addEventListener('touchend',e=>{
   if(e.touches.length===0&&!instrument.ready())instrument.unlock();
 },{passive:true});
@@ -2968,17 +2981,17 @@ canvas.addEventListener('keydown',e=>{
 });
 help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute('aria-expanded',String(!panel.hidden))});
 soundButton.addEventListener('click',()=>{
-  instrument.toggleFromButton();penStarted=false;
-  try{localStorage.setItem('yonaki-muted',instrument.enabled?'0':'1')}catch{}
+  instrument.toggleFromButton();penStarted=false;status();
 });
+resumeButton.addEventListener('click',()=>instrument.retryPlayback());
 document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
-  instrument.reset();penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
+  instrument.reset();audioError=false;penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
 });
 function pageVisibility(hidden){
   if(hidden===instrument.hidden)return;
   instrument.visibility(hidden);
-  if(hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
+  if(hidden){audioError=false;blockedSince=null;penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
   else if(hiddenStamp!==null){world.elapsedAway((Date.now()-hiddenStamp)/1000);hiddenStamp=null;lastStamp=null;paint()}
 }
 document.addEventListener('visibilitychange',()=>pageVisibility(document.hidden));

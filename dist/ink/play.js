@@ -3,6 +3,7 @@
 const canvas=document.getElementById('playfield'),ctx=canvas.getContext('2d');
 const stage=document.getElementById('stage'),hint=document.getElementById('hint');
 const help=document.getElementById('help'),panel=document.getElementById('instructions'),soundButton=document.getElementById('audio');
+const resumeButton=document.getElementById('resume-audio');
 const fx=window.InkFX;
 let storage;
 try{storage=window.sessionStorage}catch{}
@@ -15,15 +16,15 @@ const rig=window.InkRig?.create(theme)||{...window.InkPuppet,kind:'canvas2d'};
 canvas.dataset.renderer=rig.kind;
 let width=1,height=1,world,stroke=null,pointer=null,cursor=null,cursorAngle=0;
 let lastStamp=null,carry=0,hiddenStamp=null,trail=[],notice='',noticeUntil=0,penStarted=false;
+let audioError=false,blockedSince=null;
 const instrument=new StrokeSound.Instrument(()=>{
-  notice='音を準備できなかったよ。スピーカーボタンで再試行してね。';noticeUntil=(world?.time||0)+4;
+  audioError=true;
   if(world)status();
 },soundButtonState);
-try{instrument.enabled=localStorage.getItem('yonaki-muted')!=='1'}catch{}
 function soundButtonState(){
-  const on=instrument.ready(),label=on?'音を消す':'音を出す';
-  soundButton.setAttribute('aria-label',label);soundButton.title=label;soundButton.setAttribute('aria-pressed',String(on));
-  document.getElementById('audio-label').textContent=on?'':label;
+  const on=instrument.enabled;
+  soundButton.title=on?'音を消す':'音を出す';soundButton.setAttribute('aria-pressed',String(on));
+  document.getElementById('audio-label').textContent=on?'音声オン':'音声オフ';
   document.getElementById('wave').setAttribute('d',on?'M16 8c2 2 2 6 0 8m3-11c4 4 4 10 0 14':'m16 9 5 6m0-6-5 6');
 }
 soundButtonState();
@@ -36,9 +37,15 @@ function resize(){
   world.mouthLocal=p=>rig.mouth(p);if(cursor){cursor.x=clamp(cursor.x,0,width);cursor.y=clamp(cursor.y,0,height)}
 }
 function status(){
+  const canRetry=instrument.enabled&&!instrument.hidden&&!instrument.ready();
+  if(!canRetry)audioError=false;
+  const waiting=canRetry&&(audioError||(instrument.began||instrument.previewPending)&&instrument.buffers);
+  if(waiting)blockedSince??=world.time;
+  else blockedSince=null;
+  const showRetry=blockedSince!==null&&world.time-blockedSince>=.6;
+  if(hint.hidden!==showRetry){hint.hidden=showRetry;resumeButton.hidden=!showRetry}
   let text;
   if(notice&&world.time<noticeUntil)text=notice;
-  else if(instrument.enabled&&instrument.mobileOutput&&instrument.began&&instrument.buffers&&!instrument.ready())text='右下の「音を出す」を一度タップしてね。';
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
   else if(world.combo>=4)text=theme.shot+'の先に、もう一本すきまを描いてみて。';
   else text=world.passages?'また入口を描いてみて。':'好きなところに、入口の線を描いて。';
@@ -155,8 +162,10 @@ canvas.addEventListener('pointerup',e=>{
   if(e.pointerId!==pointer)return;instrument.unlock();append(position(e));instrument.end();penStarted=false;const p=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);commit(p);
 });
-// A stationary touchend can authorize audio on Safari even when the preceding
-// pointer events for a drag did not. Leave all drawing to the pointer handlers.
+// Try the native touch gestures too. Only the pointer handlers create notes.
+canvas.addEventListener('touchstart',e=>{
+  if(e.touches.length===1&&!instrument.ready())instrument.unlock();
+},{passive:true});
 canvas.addEventListener('touchend',e=>{
   if(e.touches.length===0&&!instrument.ready())instrument.unlock();
 },{passive:true});
@@ -180,17 +189,17 @@ canvas.addEventListener('keydown',e=>{
 });
 help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute('aria-expanded',String(!panel.hidden))});
 soundButton.addEventListener('click',()=>{
-  instrument.toggleFromButton();penStarted=false;
-  try{localStorage.setItem('yonaki-muted',instrument.enabled?'0':'1')}catch{}
+  instrument.toggleFromButton();penStarted=false;status();
 });
+resumeButton.addEventListener('click',()=>instrument.retryPlayback());
 document.getElementById('restart').addEventListener('click',()=>{
   if(pointer!==null&&canvas.hasPointerCapture(pointer))canvas.releasePointerCapture(pointer);
-  instrument.reset();penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
+  instrument.reset();audioError=false;penStarted=false;world.reset();trail=[];stroke=pointer=cursor=null;notice='';carry=0;lastStamp=null;paint();canvas.focus({preventScroll:true});
 });
 function pageVisibility(hidden){
   if(hidden===instrument.hidden)return;
   instrument.visibility(hidden);
-  if(hidden){penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
+  if(hidden){audioError=false;blockedSince=null;penStarted=false;hiddenStamp=Date.now();stroke=pointer=null;lastStamp=null;carry=0}
   else if(hiddenStamp!==null){world.elapsedAway((Date.now()-hiddenStamp)/1000);hiddenStamp=null;lastStamp=null;paint()}
 }
 document.addEventListener('visibilitychange',()=>pageVisibility(document.hidden));

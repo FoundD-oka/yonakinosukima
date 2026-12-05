@@ -306,12 +306,14 @@
         g.send.connect(g.delay);g.delay.connect(g.wet);g.delay.connect(g.feedback).connect(g.delay);
       }
     }
+    retryPlayback(){
+      if(!this.enabled||this.hidden)return;
+      this.previewPending=true;this.unlock();
+    }
     toggleFromButton(){
-      if(this.ready()){
-        this.enabled=false;this.reset();this.stopPlayback();
-      }else{
-        this.enabled=true;this.failure=false;this.previewPending=true;this.unlock();
-      }
+      this.enabled=!this.enabled;
+      if(this.enabled)this.retryPlayback();
+      else{this.reset();this.stopPlayback()}
       this.onChange?.();
     }
     releaseMobileContext(){
