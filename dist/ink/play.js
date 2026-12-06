@@ -21,7 +21,7 @@ function audioFailed(){
   audioError=true;
   if(world)status();
 }
-let instrument=new StrokeSound.Instrument(audioFailed,soundButtonState);
+const instrument=new StrokeSound.Instrument(audioFailed,soundButtonState);
 function soundButtonState(){
   const on=instrument.enabled;
   testButton.disabled=!on;
@@ -47,8 +47,6 @@ function status(){
   const retryDelay=instrument.buffers||audioError ? .6 : 2;
   const showRetry=blockedSince!==null&&world.time-blockedSince>=retryDelay;
   if(hint.hidden!==showRetry){hint.hidden=showRetry;resumeButton.hidden=!showRetry}
-  const retryText=instrument.problem?instrument.problem+'・もう一度鳴らす':'タップして音を再開';
-  if(resumeButton.textContent!==retryText)resumeButton.textContent=retryText;
   let text;
   if(notice&&world.time<noticeUntil)text=notice;
   else if(world.nextExit)text='次は出口。好きな向きに線を引いて。';
@@ -167,12 +165,13 @@ canvas.addEventListener('pointerup',e=>{
   if(e.pointerId!==pointer)return;instrument.unlock();append(position(e));instrument.end();penStarted=false;const p=stroke;stroke=null;pointer=null;
   if(canvas.hasPointerCapture(e.pointerId))canvas.releasePointerCapture(e.pointerId);commit(p);
 });
-// Try the native touch gestures too. Only the pointer handlers create notes.
+// Safari may not count a drag as a gesture that can start audio, while a
+// stationary tap does. Only the pointer handlers create notes.
 canvas.addEventListener('touchstart',e=>{
-  if(e.touches.length===1&&(!instrument.ready()||instrument.musicBlocked))instrument.unlock();
+  if(e.touches.length===1&&!instrument.ready())instrument.unlock();
 },{passive:true});
 canvas.addEventListener('touchend',e=>{
-  if(e.touches.length===0&&(!instrument.ready()||instrument.musicBlocked))instrument.unlock();
+  if(e.touches.length===0&&!instrument.ready())instrument.unlock();
 },{passive:true});
 function cancel(e){if(e.pointerId===pointer){instrument.cancel();penStarted=false;pointer=null;stroke=null;world.aim=null}}
 canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);
@@ -196,12 +195,10 @@ help.addEventListener('click',()=>{panel.hidden=!panel.hidden;help.setAttribute(
 soundButton.addEventListener('click',()=>{
   instrument.toggleFromButton();penStarted=false;status();
 });
+// A button tap is a gesture Safari accepts, so it resumes the same Web Audio
+// instrument (or replaces an interrupted context) inside this handler.
 function recoverAudio(){
   if(!instrument.enabled||instrument.hidden)return;
-  if(!(instrument instanceof FileInstrument)){
-    instrument.visibility(true);
-    instrument=new FileInstrument(audioFailed,soundButtonState);
-  }
   panel.hidden=true;help.setAttribute('aria-expanded','false');
   audioError=false;blockedSince=null;penStarted=false;
   instrument.retryPlayback();status();
