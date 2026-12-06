@@ -27,96 +27,15 @@
     try{storage.setItem(key,JSON.stringify({last:id,remaining:remaining.filter(other=>other!==id)}))}catch{}
     return id;
   }
-  const tau=Math.PI*2;
   const clamp=x=>Math.max(0,Math.min(1,x));
   const smooth=(a,b,t)=>{const u=clamp((t-a)/(b-a));return u*u*(3-2*u)};
   const hash=n=>{const k=Math.sin(n*88.41+3.1)*38733.57;return k-Math.floor(k)};
   const grains=Array.from({length:67},(_,i)=>[hash(i*5+3),hash(i*7+8),hash(i*3+23),hash(i*11+4)]);
   const grain=(seed,i)=>grains[(Math.abs(Math.floor(seed*13))+i)%grains.length];
+  // Each element draws flat ink shapes in the same frames the fire uses.
+  const kit=id=>id==='ice'?globalThis.InkIce:globalThis.InkLightning;
 
-  let art;
-  function prepare(id){
-    if(id!=='ice'||art)return;
-    InkIce.prepare();
-    art=document.getElementById('weather-art');
-    if(art)art.src=art.dataset.src;
-  }
-  function haze(c,x,y,w,h,center,edge){
-    if(w<=0||h<=0)return;
-    c.save();c.translate(x,y);c.scale(w,h);
-    const g=c.createRadialGradient(0,0,0,0,0,1);
-    g.addColorStop(0,center);g.addColorStop(1,edge);c.fillStyle=g;c.fillRect(-1,-1,2,2);
-    c.restore();
-  }
-  // Tiles share the same light direction: two etched snow crystals, two broken
-  // prisms, one storm bank before/during discharge, airborne snow, and a ridge.
-  function tile(c,id,x,y,w,h,angle=0,opacity=1){
-    if(w<=0||h<=0||opacity<=.006)return;
-    c.save();c.translate(x,y);c.rotate(angle);c.globalAlpha*=clamp(opacity);
-    if(art?.complete&&art.naturalWidth){
-      const n=art.naturalWidth/4;
-      // Leave a gutter between cells, including when Safari downsamples wisps.
-      c.drawImage(art,(id%4)*n+4,Math.floor(id/4)*n+4,n-8,n-8,-w/2,-h/2,w,h);
-    }else if(id<4){
-      // Immediate ink silhouette if the texture is still downloading.
-      c.scale(w,h);c.beginPath();
-      if(id<2){for(let i=0;i<6;i++){
-        c.moveTo(0,0);c.lineTo(0,-.46);c.moveTo(-.15,-.32);c.lineTo(0,-.19);c.lineTo(.15,-.32);c.rotate(tau/6)}
-        c.strokeStyle='#76aabe';c.lineWidth=.036;c.stroke();
-      }else{c.moveTo(0,-.46);c.lineTo(.23,-.16);c.lineTo(.12,.33);c.lineTo(-.12,.46);
-        c.lineTo(-.21,-.13);c.closePath();c.fillStyle='#83b6c9';c.fill()}
-    }else if(id<7){
-      haze(c,0,0,w*.5,h*.37,id===6?'rgba(166,214,224,.55)':'rgba(85,76,114,.66)','rgba(164,177,201,0)');
-    }
-    c.restore();
-  }
-  function sparkle(c,x,y,r,angle=0){
-    if(r<=0)return;
-    c.save();c.translate(x,y);c.rotate(angle);c.scale(r,r);
-    c.beginPath();c.moveTo(0,-1);c.quadraticCurveTo(.075,-.12,.68,0);
-    c.quadraticCurveTo(.07,.055,0,1);c.quadraticCurveTo(-.07,.095,-.68,0);
-    c.quadraticCurveTo(-.065,-.13,0,-1);c.fillStyle='#fcffff';c.fill();c.restore();
-  }
-
-  // A wind front rolls off the mouth of the slit. Fine snow streams through
-  // it while the heavier fragments follow their own falling trajectories.
-  function drift(c,r,t,seed,p){
-    for(let i=0;i<5;i++){
-      const [a,b,k]=grain(seed,i+11),u=(t*.70+i/5)%1;
-      const x=r*(Math.sin(u*4.6+.5)*.30+(a-.50)*(.25+.90*u)+.46*u*u);
-      const y=-r*(.16+u*(1.38+.62*p));
-      tile(c,6,x,y,r*(.64+u*(1.10+b)),r*(.44+u*.77),-.48+u*.29+k*.32,
-        (.26+.11*p)*Math.sin(Math.PI*u));
-    }
-    c.save();c.lineCap='round';c.beginPath();
-    for(let i=0;i<23;i++){
-      const [a,b,k,v]=grain(seed,i),u=(t*(.77+.28*k)+a)%1;
-      const x=r*((b-.5)*(.28+1.6*u)+.34*Math.sin(u*4.3)+.54*u*u);
-      const y=-r*u*(1.35+.76*p);
-      c.moveTo(x,y);c.lineTo(x+r*(u-.38)*(.06+.13*v),y-r*(.035+.08*k)*Math.sin(Math.PI*u));
-    }
-    c.strokeStyle='rgba(94,157,179,.60)';c.lineWidth=r*.015;c.stroke();c.restore();
-  }
-  function shatter(c,r,p,t,seed,count,down){
-    for(let i=0;i<count;i++){
-      const [a,b,k,v]=grain(seed,i+32),u=clamp((t-v*.15)/(.85-v*.10));
-      if(u<=0||u>=1)continue;
-      const size=r*(.12+.31*k)*(.8+.48*p);
-      const fall=2.75*u*u;
-      const x=r*((a-.46)*3.5*u+down.x*fall),y=r*(-(1.1+b*2.8)*u+down.y*fall);
-      c.save();c.globalAlpha*=1-smooth(.52,1,u);
-      InkIce.prism(c,i%3,x,y,size*1.12,size,(a-.5)*2+u*(v-.5)*7);c.restore();
-    }
-  }
-  function interior(c,id,width,depth,time,seed){
-    if(id==='ice'){
-      c.save();c.scale(1,-1);
-      tile(c,7,Math.sin(time*.32+seed)*width*.025,0,width*1.18,depth*2.3,0,.89);
-      c.restore();
-    }else{
-      InkLightning.interior(c,width,depth,time,seed);
-    }
-  }
+  function interior(c,id,width,depth,time,seed){kit(id).interior(c,width,depth,time,seed)}
   function vent(c,id,g,time,r,shape){
     const heat=clamp((shape.heat-.12)/.83)*shape.open;
     if(heat<.025)return;
@@ -140,90 +59,30 @@
       if(!growth)continue;
       const x=v.x+v.nx*v.back,y=v.y+v.ny*v.back;
       if(id==='ice'){
-        const size=unit*(.09+.12*b)*growth;
-        tile(c,i%2,x,y,size,size*.85,k+time*.06);
+        InkIce.flake(c,x,y,unit*(.07+.08*b)*growth,k*2+time*.4,false);
       }else{
         const phase=(age*.89+a)%1;
-        if(phase<.40)sparkle(c,x,y,unit*.12*growth*Math.sin(Math.PI*phase/.40),.23);
+        if(phase<.40)InkLightning.crackle(c,x,y,unit*.12*growth*Math.sin(Math.PI*phase/.40),
+          Math.floor(age*15)*7+i,Math.atan2(v.ny,v.nx)+(a-.5)*.8);
       }
     }
     c.restore();
     c.save();c.translate(anchor.x,anchor.y);c.transform(-anchor.ny,anchor.nx,-anchor.nx,-anchor.ny,0,0);
     c.globalAlpha*=smooth(.025,.43,heat);
-    if(id==='thunder'){
-      InkLightning.vent(c,unit,heat,age,s,g.role==='entry');
-    }else if(g.role==='entry'){
-      // Spent energy is drawn into the entry. The paired exit emits it.
-      // Leave the space above a struck entry for the actual chained eruption.
-      for(let i=0;i<3;i++){
-        const [a,b,k]=grain(s,i+18),u=1-(age*(.82+.18*a)+b)%1;
-        const x=(a-.50)*unit*1.3*u,y=-unit*(.33+.36*k)*u;
-        tile(c,6,x,y,unit*(.20+.47*u),unit*(.12+.23*u),a-.5,.45*Math.sin(Math.PI*u));
-        c.save();c.globalAlpha*=Math.sin(Math.PI*u);
-        InkIce.prism(c,i%3,x,y,unit*.14*u,unit*.19*u,u*2+a);c.restore();
-      }
-    }else{
-      drift(c,unit*(.41+.66*heat),age*.95+hash(s),s,heat);
-      for(let i=0;i<3;i++){
-        const [a,b,k]=grain(s,i),slide=smooth(i*.035,.22+i*.035,age);
-        const h=unit*(.40+.72*b)*slide*(.33+.72*heat),angle=(i-1)*.49+.17*(a-.5);
-        c.save();c.translate((i-1)*unit*.18,0);c.rotate(angle);
-        InkIce.prism(c,i%3,0,-h*.45,h*(.79+k*.23),h,heat*.18);c.restore();
-      }
-      const fl=(age*.56+hash(s))%1,size=unit*(.18+.15*heat)*Math.sin(Math.PI*fl);
-      tile(c,0,unit*(fl*.36+.11),-unit*(.30+fl*1.36)*heat,size,size,fl+s,.88);
-    }
+    kit(id).vent(c,unit,heat,age,s);
     c.restore();
   }
   function projectile(c,id,o,r){
-    const size=r*(.19+.07*o.energy),trail=o.trail;
-    c.save();
-    if(id==='ice'){
-      for(let i=0;i<trail.length;i+=2){
-        const q=trail[i],k=(i+1)/trail.length;
-        tile(c,6,q.x,q.y+(1-k)*size*.68,size*(2.2-k*.56),size*(1.28-k*.41),o.age*.64+i*.31,.12+.32*k);
-      }
-      c.translate(o.x,o.y);c.rotate(Math.atan2(o.vy,o.vx)+Math.PI/2);
-      InkIce.prism(c,2,-size*.22,size*.30,size*1.58,size*1.75,-.41);
-      InkIce.prism(c,0,0,-size*.18,size*(1.91+.20*Math.sin(o.age*9)),size*2.85,.11,.16);
-      sparkle(c,size*.08,-size*.72,size*(.26+.16*Math.sin(o.age*14)),.27);
-    }else{
-      InkLightning.projectile(c,o,size);
-    }
-    c.restore();
+    c.save();kit(id).projectile(c,o,r*(.19+.07*o.energy));c.restore();
   }
   function mantle(c,id,pose,mouth){
-    const p=pose.heat,t=pose.phase,b=pose.blow;
-    if(!p)return;
-    c.save();c.globalAlpha*=smooth(0,.52,p);
-    if(id==='thunder'){
-      InkLightning.mantle(c,pose,mouth);
-    }else{
-      for(const side of [-1,1]){
-        const x=side*(.80+.035*Math.sin(t*2+side)),y=.35+.055*Math.sin(t*2.8+side);
-        tile(c,6,x,y+.07,.47,.32,t*.08,.62);
-        tile(c,side<0?0:1,x,y,.20+.15*p,.19+.15*p,side*.41+t*.32);
-        const u=(t*.63+(side+1)*.36)%1;
-        c.save();c.globalAlpha*=Math.sin(Math.PI*u);
-        InkIce.prism(c,1,x+side*.16*u,y-.35*u,.14,.18,t+side);c.restore();
-      }
-      if(b>.01&&mouth){
-        const {x,y}=mouth;haze(c,x,y,.42*b,.28*b,'rgba(192,249,252,.85)','rgba(217,223,251,0)');
-        tile(c,6,x,y,.64*b,.45*b,t*.4,.76);tile(c,0,x,y,.29*b,.29*b,t*1.6);
-      }
-    }
-    c.restore();
+    if(!pose.heat)return;
+    c.save();c.globalAlpha*=smooth(0,.52,pose.heat);kit(id).mantle(c,pose,mouth);c.restore();
   }
   function mark(c,id,kind,t,r,p,seed,normal){
     const down={x:normal.x,y:-normal.y};
-    if(kind==='eruption'){
-      if(id==='ice')InkIce.eruption(c,r,p,t,seed,down);else InkLightning.eruption(c,r,p,t,seed,down);
-    }else if(id==='ice'){
-      tile(c,6,0,-r*t*.30,r*(.30+1.3*t),r*(.22+.46*t),-.14,(1-t)*.80);
-      shatter(c,r*.82,p,t,seed,9,down);
-    }else{
-      InkLightning.impact(c,r,p,t,seed);
-    }
+    if(kind==='eruption')kit(id).eruption(c,r,p,t,seed,down);
+    else kit(id).impact(c,r,p,t,seed,down);
   }
-  globalThis.InkEditions={editions,choose,prepare,interior,vent,projectile,mantle,mark};
+  globalThis.InkEditions={editions,choose,interior,vent,projectile,mantle,mark};
 })();

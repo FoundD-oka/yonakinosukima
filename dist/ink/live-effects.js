@@ -344,5 +344,5 @@
     }
     ctx.restore();
   }
-  globalThis.InkFX={paper,gate,gateLip,orb,mark};
+  globalThis.InkFX={paper,gate,gateLip,orb,mark,puff};
 })();

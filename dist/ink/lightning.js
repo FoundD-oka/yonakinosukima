@@ -1,5 +1,7 @@
-// Local-space discharge drawings. Each key selects a held silhouette, so the
-// leader and the return stroke use the same channel at any display frame rate.
+// Thunder drawn the way the fire is: flat, opaque washes that read on pale
+// paper, with no light falloff outside the dark slit. A strike lands in full on
+// its first frame, re-routes while it is on screen, and leaves a scorch, smoke
+// and stray crackles behind.
 (() => {
   'use strict';
   const tau = 2 * Math.PI;
@@ -12,6 +14,16 @@
     const x = Math.sin(key * 41.7 + 7.1) * 4391.81;
     return x - Math.floor(x);
   }
+  const ink = '#300b2b';
+  // The deep violet rim keeps the gold readable on cream; the white core is the light.
+  const gold = { edge:'#3e2a68', body:'#ffbd3a', core:'#fff8dc' };
+  const violet = { edge:'#3e2a68', body:'#9a80e8', core:'#f1ecff' };
+  // Bolts are redrawn along a new route this many times a second, like a hand-drawn
+  // effect held for a few frames. The route depends on time, not on the frame rate.
+  const boilRate = 15;
+  // The first frames of a strike print as solid ink: an impact frame on light paper.
+  const impactFrame = .034;
+
   function glow(c, x, y, rx, ry, center, middle, edge) {
     if (rx <= 0 || ry <= 0) return;
     c.save(); c.translate(x, y); c.scale(rx, ry);
@@ -19,379 +31,364 @@
     g.addColorStop(0, center); g.addColorStop(.4, middle); g.addColorStop(1, edge);
     c.fillStyle = g; c.fillRect(-1, -1, 2, 2); c.restore();
   }
-
-  // Distance along the strike, sideways bend, nib pressure. Each long torn
-  // facet narrows into the single filament that leads to the next elbow.
-  const drawings = [
-    [[0,0,0],[.12,-.21,.72],[.29,-.40,1],[.255,.13,.12],[.42,.04,.045],[.57,.28,.84],[.535,-.09,.15],[.71,-.33,.60],[.76,-.07,.04],[.89,.12,.43],[1,0,0]],
-    [[0,0,0],[.21,.32,.93],[.34,.27,.08],[.31,-.18,.19],[.49,-.40,.83],[.56,-.16,.055],[.53,.09,.20],[.67,.36,.98],[.79,.04,.08],[.81,-.14,.38],[1,0,0]],
-    [[0,0,0],[.18,-.15,.78],[.31,-.39,.84],[.27,.05,.09],[.48,.32,.11],[.64,.44,.96],[.59,-.10,.12],[.75,-.26,.77],[.85,.08,.06],[1,0,0]]
-  ];
-  const warm = { edge:'#bc773e', body:'#ffc353', core:'#fffce7', aura:'rgba(235,155,51,.24)' };
-  const cool = { edge:'#6959a2', body:'#ae9cff', core:'#f5f5ff', aura:'rgba(118,96,209,.27)' };
-  const inkCache = new Map();
-  const coronaCache = new Map();
-
-  function corona(palette) {
-    if (coronaCache.has(palette)) return coronaCache.get(palette);
-    const tile=document.createElement('canvas');
-    tile.width=tile.height=64;
-    const c=tile.getContext('2d');
-    glow(c,32,32,32,32,palette.body,palette.aura,'rgba(0,0,0,0)');
-    coronaCache.set(palette,tile);
-    return tile;
+  // Rim, body and core scales. The rim stays thin so the gold, not the outline, carries the shape.
+  function passes(pal, dark, outer = 1.15, mid = .82, inner = .36) {
+    return dark ? [[outer, ink]] : [[outer, pal.edge], [mid, pal.body], [inner, pal.core]];
   }
 
-  // The nib sits mostly on one edge: bends produce hooks and empty wedges
-  // even when the outline shrinks to a few pixels on a phone.
-  function inkShape(strokes, width) {
-    const path = new Path2D();
-    for (const stroke of strokes) {
-      for (let i = 0; i < stroke.length; i++) {
-        const [x,y,p] = stroke[i], off = p * width;
-        if (!i) path.moveTo(x, y);
-        else path.lineTo(x + off * .12, y - off * .78);
+  // A zigzag between two points. Elbows alternate sides so it reads as a bolt
+  // rather than a wobble; the same key always gives the same route. `torn`
+  // breaks each long leg into short kinks, so the channel looks ripped rather
+  // than ruled; strands that share a key but not a tornKey braid around each other.
+  function route(x0, y0, x1, y1, key, segments = 7, jag = .16, torn = 0, tornKey = key) {
+    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+    const pts = [{ x:x0, y:y0 }];
+    let side = noise(key) > .5 ? 1 : -1;
+    for (let i = 1; i < segments; i++) {
+      const u = (i + (noise(key + i * 3.1) - .5) * .55) / segments;
+      const off = side * (.35 + .65 * noise(key + i * 7.3)) * jag * len; side = -side;
+      pts.push({ x:x0 + dx * u + nx * off, y:y0 + dy * u + ny * off });
+    }
+    pts.push({ x:x1, y:y1 });
+    if (!torn) return pts;
+    const out = [pts[0]];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], ex = b.x - a.x, ey = b.y - a.y, l = Math.hypot(ex, ey) || 1;
+      for (const u of [.3, .62]) {
+        const off = (noise(tornKey * 1.31 + i * 5.1 + u * 7) - .5) * torn * l;
+        out.push({ x:a.x + ex * u - ey / l * off, y:a.y + ey * u + ex / l * off });
       }
-      for (let i = stroke.length - 1; i >= 0; i--) {
-        const [x,y,p] = stroke[i];
-        path.lineTo(x - p * width * .07, y + p * width * .34);
-      }
-      path.closePath();
+      out.push(b);
     }
-    return path;
+    return out;
   }
-
-  function drawing(key) {
-    const slot = Math.abs(Math.floor(key)) % 24;
-    if (inkCache.has(slot)) return inkCache.get(slot);
-    const sign = slot % 2 ? -1 : 1;
-    const spine = drawings[slot % drawings.length].map(([x,y,p], i) =>
-      [x, sign * (y + (i && x < 1 ? (noise(slot + i * 7) - .5) * .10 : 0)), p]);
-    const [a,b,d] = [spine[1], spine[4], spine[7]];
-    const fork = [
-      // One fork meets the main channel again; the others die in open space.
-      [a,[a[0]+.14,a[1]-.15*sign,.26],[a[0]+.10,a[1]-.23*sign,.07],b],
-      [b,[b[0]+.09,b[1]+.30*sign,.30],[b[0]+.078,b[1]+.46*sign,.11],[b[0]+.24,b[1]+.69*sign,0]],
-      [d,[d[0]+.08,d[1]-.32*sign,.26],[d[0]+.12,d[1]-.28*sign,.06],[d[0]+.22,d[1]-.52*sign,0]]
-    ].map(branch => branch.map(([x,y,p],i) => [x,y,i === 0 || i === branch.length-1 ? 0 : p]));
-    // The long silhouette is readable at a distance. Short irregularities in
-    // its banks break up the ruler-straight edges at full resolution.
-    const strokes = [spine,...fork].map((line,n) => {
-      const points=[line[0]];
-      for(let i=1;i<line.length;i++) {
-        const [x,y,p]=line[i-1], [X,Y,P]=line[i];
-        const jitter=noise(slot+i*13+n*23)-.5;
-        for(const u of [.41,.69,.75]) {
-          const notch=u===.69?jitter:0;
-          points.push([x+(X-x)*u+notch*.015,y+(Y-y)*u+jitter*.028+notch*.040,
-            (p+(P-p)*u)*(u===.69?1.19:.88)]);
-        }
-        points.push(line[i]);
-      }
-      return points;
-    });
-    const veins = new Path2D();
-    for (const line of strokes) {
-      line.forEach(([x,y], i) => { if (i) veins.lineTo(x,y); else veins.moveTo(x,y); });
+  // A filled ribbon along a route, tapering from w0 to w1. One bank is wider,
+  // like a nib pressed on one edge, so elbows leave hooks instead of beads.
+  // `vary` swells and pinches the width along the way, like a torn channel.
+  function ribbon(c, pts, w0, w1, color, vary = 0) {
+    const n = pts.length;
+    if (n < 2 || (w0 <= 0 && w1 <= 0)) return;
+    const left = [], right = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      let tx = b.x - a.x, ty = b.y - a.y;
+      const l = Math.hypot(tx, ty) || 1; tx /= l; ty /= l;
+      const w = (w0 + (w1 - w0) * i / (n - 1)) * (vary ? .62 + .76 * noise(vary + i * 2.7) : 1);
+      left.push(pts[i].x - ty * w, pts[i].y + tx * w);
+      right.push(pts[i].x + ty * w * .72, pts[i].y - tx * w * .72);
     }
-    const flecks=new Path2D();
-    for(const [i,side] of [[2,-1],[5,1],[7,-1],[8,1]]) {
-      const [x,y]=spine[i], off=side*sign*(.14+noise(slot+i)*.16);
-      flecks.moveTo(x-.055,y+off);flecks.lineTo(x-.013,y+off*.78);
-      flecks.lineTo(x+.038,y+off*.24);flecks.closePath();
+    c.beginPath(); c.moveTo(left[0], left[1]);
+    for (let i = 2; i < left.length; i += 2) c.lineTo(left[i], left[i + 1]);
+    for (let i = right.length - 2; i >= 0; i -= 2) c.lineTo(right[i], right[i + 1]);
+    c.closePath(); c.fillStyle = color; c.fill();
+  }
+  // Every rim is laid down before any body, and every body before any core, so
+  // forks merge into their channel the way the fire's washes overlap.
+  function paint(c, list, pal, dark) {
+    for (const [k, color] of passes(pal, dark))
+      for (const s of list) ribbon(c, s.pts, s.w0 * k, s.w1 * k, color, s.vary);
+  }
+  // A channel plus forks that leave from its elbows and die in open air.
+  function bolt(list, x0, y0, x1, y1, width, key, forks = 2, segments = 7, jag = .16, end = .45, look = {}) {
+    const pts = route(x0, y0, x1, y1, key, segments, jag, look.torn, look.tornKey);
+    list.push({ pts, w0:width, w1:width * end, vary:look.vary });
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    for (let f = 0; f < forks; f++) {
+      const i = 1 + Math.floor(noise(key + f * 5.7) * (pts.length - 2)), p = pts[i], q = pts[i + 1];
+      const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1, side = noise(key + f * 9.1) > .5 ? 1 : -1;
+      const reach = len * (.2 + .22 * noise(key + f * 2.2));
+      const ex = p.x + (dx / l * .72 - dy / l * side * .7) * reach, ey = p.y + (dy / l * .72 + dx / l * side * .7) * reach;
+      list.push({ pts:route(p.x, p.y, ex, ey, key + f * 31, 4, .22), w0:width * .62 * (1 - .4 * i / pts.length), w1:0 });
     }
-    const paths = { veins, flecks, bends:[spine[2],spine[5],spine[7]], bank:inkShape(strokes,.32),
-      shell:inkShape(strokes,.265), core:inkShape(strokes,.163) };
-    inkCache.set(slot,paths);
-    return paths;
+    return pts;
   }
-
-  function channel(c,x,y,X,Y,span,key,palette,energy=1,head=1) {
-    const dx=X-x,dy=Y-y,len=Math.hypot(dx,dy);
-    if (len < .0001 || span <= 0 || energy <= .008 || head <= 0) return;
-    const {veins,flecks,bends,bank,shell,core}=drawing(key);
-    c.save(); c.translate(x,y); c.rotate(Math.atan2(dy,dx)); c.scale(len,span);
-    if (head < 1) { c.beginPath(); c.rect(-.05,-2,head+.05,4); c.clip(); }
-    c.globalAlpha *= clamp(energy); c.lineJoin='bevel';
-    const light=corona(palette);
-    for(const [bx,by,p] of bends) {
-      const rx=.13*p,ry=.27*p;
-      c.drawImage(light,bx-rx,by-ry,2*rx,2*ry);
+  // A spiked splash between two angles. from=PI, to=2PI gives the upward fan
+  // that sits on a struck plane; 0..2PI gives a whole ball.
+  function spikes(c, rx, ry, from, to, count, key, pal, dark, layers = passes(pal, dark, 1, .86, .5)) {
+    if (rx <= .2 || ry <= .2) return;
+    const whole = to - from >= tau - 1e-6, pts = [];
+    // A fan keeps its outer spikes off the struck plane, so none lies flat along it.
+    const a0 = whole ? from : from + .12 * Math.PI, a1 = whole ? to : to - .12 * Math.PI;
+    const gaps = whole ? count : count - 1, step = (a1 - a0) / gaps;
+    for (let j = 0; j < count; j++) {
+      const a = a0 + step * j;
+      pts.push([a, .66 + .42 * noise(key + j * 1.7)]);
+      if (whole || j < count - 1) pts.push([a + step * .5, .34 + .14 * noise(key + j * 2.3)]);
     }
-    c.lineWidth=.037; c.strokeStyle=palette.aura; c.stroke(veins);
-    c.fillStyle=palette.edge; c.fill(bank);
-    c.fillStyle=palette.body; c.fill(shell);
-    c.lineWidth=.021; c.strokeStyle=palette.body; c.stroke(veins);
-    c.lineWidth=.009; c.strokeStyle=palette.core; c.stroke(veins);
-    c.fillStyle=palette.core; c.fill(core); c.fill(flecks); c.restore();
-  }
-
-  // Flares are off-axis, tapered exposures. A projected glow gives the light
-  // something to hit on the game's pale paper.
-  function splinter(c,x,y,dx,dy,w,color) {
-    const len=Math.hypot(dx,dy);
-    if (len < .0001) return;
-    const nx=-dy/len*w,ny=dx/len*w;
-    c.beginPath(); c.moveTo(x,y);
-    c.lineTo(x+dx*.27+nx,y+dy*.27+ny); c.lineTo(x+dx,y+dy);
-    c.lineTo(x+dx*.42-nx*.55,y+dy*.42-ny*.55); c.closePath();
-    c.fillStyle=color; c.fill();
-  }
-
-  // In a side discharge the upper forks lift off the slit while the low
-  // channel skips along its surface. All forks share knots with their parent.
-  const fans=new Map();
-  function fanDrawing(key) {
-    const slot=Math.abs(Math.floor(key))%24;
-    if(fans.has(slot))return fans.get(slot);
-    const n=i=>noise(slot*19+i);
-    const ankle=[.13+.07*n(0),-.11-.18*n(1),.9],heel=[.41+.10*n(2),-.08,.55];
-    const elbow=[.30+.16*n(13),-.45-.36*n(3),.72],crest=[.48+.15*n(14),-.55-.46*n(4),.81];
-    const lip=[.75,-.06-.16*n(5),.49];
-    const floor=[[0,0,0],[.08,-.06,.84],ankle,[.27,-.12,.12],[.25,-.22,.48],
-      heel,[.62,-.17,.66],[.60,-.07,.08],lip,[.88,-.07,.32],[1.03,.02-n(6)*.09,0]];
-    const crown=[ankle,[.28,-.43,.52],[.26,-.30,.09],elbow,[elbow[0]-.028,elbow[1]+.13,.13],crest,
-      [crest[0]-.043,crest[1]+.15,.10],[.70,-.66-.19*n(12),.76],[.75+.16*n(16),-.86-.39*n(7),0]];
-    const outer=[heel,[.62,-.41,.55],[.60,-.22,.09],[.74,-.40,.49],
-      [.82,-.36,.10],[.91,-.46,.44],[1.08,-.55-.20*n(8),0]];
-    const far=[[elbow,[.42,-.78,.32],[.44,-.73,.10],[.50,-1.12-.26*n(9),0]],
-      [crest,[.63,-.67,.17],[.71,-.73,.28],outer[3]],
-      [lip,[.83,.09,.31],[.86,.04,.08],[.96,.15,.21],[1.12,.11,0]]];
-    function layer(lines,width) {
-      const veins=new Path2D();
-      const broken=lines.map((line,j)=>{
-        const points=[line[0]];
-        for(let i=1;i<line.length;i++){
-          const [x,y,p]=line[i-1], [X,Y,P]=line[i], grain=n(j*35+i+17)-.5;
-          points.push([x+(X-x)*.57,y+(Y-y)*.57+grain*.073,(p+P)*.52]);
-          points.push(line[i]);
-        }
-        veins.moveTo(points[0][0],points[0][1]);
-        for(const [x,y] of points.slice(1))veins.lineTo(x,y);
-        return points;
+    for (const [k, color] of layers) {
+      c.beginPath();
+      if (!whole) c.moveTo(-rx * k * .3, 0);
+      pts.forEach(([a, m], i) => {
+        const x = Math.cos(a) * rx * k * m, y = Math.sin(a) * ry * k * m;
+        if (i || !whole) c.lineTo(x, y); else c.moveTo(x, y);
       });
-      return {veins,edge:inkShape(broken,width*1.28),bank:inkShape(broken,width),core:inkShape(broken,width*.51)};
-    }
-    const drawing={front:layer([floor,crown,outer],.126),back:layer(far,.055),heel,crest,
-      ends:[floor.at(-1),outer.at(-1),crown.at(-1)]};
-    fans.set(slot,drawing);return drawing;
-  }
-
-  function fanLayer(c,layer,palette) {
-    c.lineJoin='bevel';c.strokeStyle=palette.aura;c.lineWidth=.035;c.stroke(layer.veins);
-    c.fillStyle=palette.edge;c.fill(layer.edge);
-    c.fillStyle=palette.body;c.fill(layer.bank);
-    c.strokeStyle=palette.edge;c.lineWidth=.006;c.stroke(layer.veins);
-    c.fillStyle=palette.core;c.fill(layer.core);
-  }
-
-  function spread(c,r,p,t,key) {
-    // A narrow leader is already visible. Both sides break out just after
-    // contact, then a second pulse lights the elevated forks at their full span.
-    for(const side of [-1,1]){
-      const k=key+(side<0?3:16),delay=noise(k)*.041;
-      const head=ramp(.15+delay,.31+delay,t),fade=1-ramp(.49+delay,.83+delay,t);
-      if(!head||!fade)continue;
-      const reach=r*(3.75+2.15*p)*(.86+.16*noise(k+1));
-      const tall=side===(key%2?1:-1);
-      const height=r*(1.48+1.22*p)*(tall?.94+.19*noise(k+2):.61+.17*noise(k+2));
-      const fan=fanDrawing(k),reveal=head*1.14;
-      c.save();c.scale(side*reach,height);c.globalAlpha*=fade;
-      // Reveal fixed branches from the impact out, without stretching the
-      // ink or moving endpoints while the branches cool.
-      const light=corona(warm);
-      const wake=ramp(.16+delay,.32+delay,t)*(1-ramp(.34,.62,t));
-      c.save();c.globalAlpha*=wake;
-      c.drawImage(light,-.04,-.19,1.03*head,.30);
-      for(const [x,y] of [fan.heel,fan.crest]){
-        const catchLight=ramp(x-.05,x+.20,reveal);
-        if(catchLight>0)c.drawImage(light,x-.16*catchLight,y-.13*catchLight,.32*catchLight,.26*catchLight);
-      }
-      c.restore();
-      // The near channel burns out first. The slanted trailing edge lets
-      // the high forks hang on after the light leaves the lower channel.
-      const spent=ramp(.48+delay,.86+delay,t);
-      c.beginPath();c.moveTo(-.025+.85*spent,-1.65);c.lineTo(reveal,-1.65);
-      c.lineTo(reveal,.4);c.lineTo(-.025+1.18*spent,.4);c.closePath();c.clip();
-      c.save();c.globalAlpha*=.48+.51*ramp(.29,.39,t);
-      fanLayer(c,fan.back,cool);c.restore();
-      fanLayer(c,fan.front,warm);
-      c.restore();
-      const flare=ramp(.27+delay,.34+delay,t)*(1-ramp(.42+delay,.61+delay,t));
-      if(flare>0){
-        c.save();c.globalAlpha*=flare;
-        for(const [x,y] of fan.ends){
-          if(x>reveal)continue;
-          const X=side*reach*x,Y=height*y;
-          splinter(c,X,Y,side*r*.36,-r*.12,r*.027,'#e8ae5a');
-          splinter(c,X-side*r*.12,Y+r*.16,side*r*.20,-r*.31,r*.025,'#fff3c0');
-        }
-        c.restore();
-      }
+      if (!whole) c.lineTo(rx * k * .3, 0);
+      c.closePath(); c.fillStyle = color; c.fill();
     }
   }
+  // Short tapered shards; sparks are flat colour, never white on white.
+  function splinter(c, x, y, dx, dy, w, color) {
+    const len = Math.hypot(dx, dy);
+    if (len < .0001) return;
+    const nx = -dy / len * w, ny = dx / len * w;
+    c.beginPath(); c.moveTo(x, y);
+    c.lineTo(x + dx * .27 + nx, y + dy * .27 + ny); c.lineTo(x + dx, y + dy);
+    c.lineTo(x + dx * .42 - nx * .55, y + dy * .42 - ny * .55); c.closePath();
+    c.fillStyle = color; c.fill();
+  }
+  function sparks(c, r, t, seed, down, count, reach, dark) {
+    for (let i = 0; i < count; i++) {
+      const a = noise(seed * 3 + i * 11), b = noise(seed + i * 5), z = noise(seed + 3 + i * 7);
+      const u = clamp((t - z * .1) / (.62 - z * .1));
+      if (u <= 0 || u >= 1) continue;
+      const vx = (a - .5) * 3.6 * reach, vy = -(.7 + b * 2.0) * reach, pull = 1.9;
+      const x = r * (vx * u + down.x * pull * u * u), y = r * (vy * u + down.y * pull * u * u);
+      const streak = r * (.07 + .1 * z) * (1 - .6 * u);
+      splinter(c, x, y, (vx + 2 * down.x * pull * u) * streak, (vy + 2 * down.y * pull * u) * streak,
+        r * (.02 + .018 * b) * (1 - .5 * u), dark ? ink : i % 3 === 0 ? violet.edge : i % 2 ? '#f2a51f' : '#9a80e8');
+    }
+  }
+  function smoke(c, r, t, seed, reach) {
+    const puff = globalThis.InkFX?.puff;
+    if (!puff || t <= 0) return;
+    for (let i = 0; i < 7; i++) {
+      const side = i % 2 ? 1 : -1, s = noise(seed + i * 1.7), p = clamp((t - s * .25) / (.75 + s * .25));
+      if (p <= 0 || p >= 1) continue;
+      const x = side * reach * (.12 + .5 * s + .1 * p) + Math.sin(p * 3 + i) * r * .1;
+      const y = -r * (.08 + p * (.9 + 1.1 * s)), size = r * (.17 + .24 * s) * (.6 + 1.6 * p);
+      puff(c, x, y, size, side * (p * 1.1 + s) + i * .32, ramp(0, .16, p) * (1 - ramp(.5, 1, p)) * .8, '#a397ad', seed + i);
+    }
+  }
+  // Scorched, branching cracks stay on the struck plane after the light is gone.
+  function scar(c, r, key, reach, alpha) {
+    if (alpha <= .01 || reach <= 1) return;
+    c.save(); c.globalAlpha *= alpha; c.scale(1, .3);
+    const list = [];
+    for (const side of [-1, 1]) bolt(list, 0, 0, side * reach, (noise(key + side) - .5) * r * .7, r * .06, key + side * 13, 2, 6, .2);
+    for (const s of list) ribbon(c, s.pts, s.w0, s.w1, '#4b2b4f');
+    c.restore();
+    c.save(); c.globalAlpha *= alpha;
+    c.beginPath(); c.moveTo(-reach * .75, 0);
+    c.bezierCurveTo(-reach * .4, -r * .07, reach * .45, -r * .065, reach * .75, 0);
+    c.bezierCurveTo(reach * .35, r * .06, -reach * .45, r * .07, -reach * .75, 0);
+    c.fillStyle = ink; c.fill(); c.restore();
+  }
+  function crackles(c, r, t, key, reach, from, to) {
+    const life = ramp(from, from + .05, t) * (1 - ramp(to - .12, to, t));
+    if (life <= 0) return;
+    const step = Math.floor(t * 1.12 * boilRate), list = [];
+    for (let i = 0; i < 4; i++) {
+      const k = key + step * 13 + i * 7;
+      if (noise(k) < .45) continue;
+      const x = (noise(k + 1) - .5) * reach * 1.5, len = r * (.35 + .4 * noise(k + 2)) * life;
+      const lean = (noise(k + 3) - .5) * 1.4;
+      bolt(list, x, 0, x + Math.sin(lean) * len, -Math.cos(lean) * len, r * .055, k, 1, 4, .25);
+    }
+    paint(c, list, gold);
+  }
 
-  function contact(c,r,t,seed,down) {
-    const fade=1-ramp(.54,1,t), travel=1-(1-t)**3;
+  // Lit cracks race across the struck plane from the contact, seen in
+  // perspective, then burn out from their tips back toward the centre.
+  function veins(c, r, t, key, reach, dark) {
+    const run = ramp(0, .055, t), fade = 1 - ramp(.16, .4, t);
+    if (run <= 0 || fade <= 0) return;
+    const list = [];
+    for (let i = 0; i < 10; i++) {
+      const a = tau * (i + .6 * noise(key + i)) / 10, len = reach * (.5 + .55 * noise(key + i * 3)) * run * (.35 + .65 * fade);
+      bolt(list, 0, 0, Math.cos(a) * len, Math.sin(a) * len, r * .085, key + i * 41, 2, 5, .22, 0, { torn:.25 });
+    }
+    // Foreshorten the routes, not the canvas, so the cracks keep their width.
+    for (const s of list) s.pts = s.pts.map(q => ({ x:q.x, y:q.y * .28 }));
+    paint(c, list, gold, dark);
+  }
+  // Light pooled on the plane, cel-shaded in hard bands rather than a falloff.
+  function pool(c, r, t, reach) {
+    const s = ramp(0, .05, t) * (1 - ramp(.3, .78, t));
+    if (s <= 0) return;
+    for (const [k, color] of [[1, '#f8e7b0'], [.62, '#fbd986'], [.3, '#fff5d4']]) {
+      c.beginPath(); c.ellipse(0, 0, reach * .95 * k * (.55 + .45 * s), r * .34 * k * (.55 + .45 * s), 0, 0, tau);
+      c.fillStyle = color; c.fill();
+    }
+  }
+  // A thin shock ring runs out across the plane just after contact.
+  function ring(c, r, t, reach, dark) {
+    const u = ramp(0, .2, t), fade = 1 - ramp(.1, .28, t);
+    if (u <= 0 || fade <= 0) return;
+    const R = reach * (.25 + 1.0 * u);
+    c.save(); c.globalAlpha *= fade; c.scale(1, .3); c.setLineDash([R * .5, R * .09, R * .22, R * .14]);
+    c.beginPath(); c.ellipse(0, 0, R, R, 0, 0, tau);
+    c.lineWidth = r * (.16 * (1 - u) + .05); c.strokeStyle = dark ? ink : gold.edge; c.stroke();
+    if (!dark) { c.lineWidth *= .45; c.strokeStyle = gold.body; c.stroke(); }
+    c.restore();
+  }
+  // After the main burst, smaller ones pop around it in quick succession.
+  function pops(c, r, t, key, reach, dark) {
+    for (let i = 0; i < 3; i++) {
+      const at = .07 + .075 * i + .03 * noise(key + i * 2), u = (t - at) / .1;
+      if (u <= 0 || u >= 1) continue;
+      const s = r * (.45 + .3 * noise(key + i)) * Math.sin(Math.PI * Math.min(1, u * 1.4));
+      c.save(); c.translate((noise(key + i * 7) - .5) * reach * 1.2, -r * (.35 + 1.3 * noise(key + i * 9)));
+      spikes(c, s, s, 0, tau, 6, key + i * 13 + Math.floor(u * 3), gold, dark);
+      c.restore();
+    }
+  }
+  // Cool-coloured motes float up out of the strike and linger, the counterweight
+  // to the gold. They are short dashes, not dots, so they read as motion.
+  function motes(c, r, t, seed, reach) {
+    c.save(); c.lineCap = 'round';
+    for (let i = 0; i < 16; i++) {
+      const s = noise(seed * 7 + i * 3.3), start = .04 + .22 * noise(seed + i * 1.9), u = clamp((t - start) / (.5 + .35 * s));
+      if (u <= 0 || u >= 1) continue;
+      const x = (noise(seed + i * 5.1) - .5) * reach * 1.4 + Math.sin(u * 5 + i) * r * .12;
+      const y = -r * (.15 + u * (1.4 + 1.6 * s)), len = r * (.16 + .12 * s) * (1 - .4 * u);
+      const a = -Math.PI / 2 + (noise(seed + i) - .5) * .7;
+      c.globalAlpha = Math.sin(Math.PI * u);
+      c.strokeStyle = i % 3 ? '#6b55c9' : gold.edge; c.lineWidth = r * (.05 + .03 * s);
+      c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len); c.stroke();
+    }
+    c.restore();
+  }
+
+  function eruption(c, r, p, t, seed, down) {
+    const key = Math.floor(seed * 19), age = t * 1.12, boil = Math.floor(age * boilRate);
+    const dark = age < impactFrame;
+    const h = r * (3.2 + .9 * p), x = r * (noise(key) - .5) * 1.1, reach = r * (2.8 + 1.2 * p);
+    pool(c, r, t, reach);
+    scar(c, r, key, reach * .85 * ramp(0, .05, t), .62 * (1 - ramp(.5, .95, t)));
+    smoke(c, r, clamp((t - .3) / .66), seed, reach);
+    veins(c, r, t, key + boil * 7, reach, dark);
+    ring(c, r, t, reach, dark);
+    // A fan of filaments rises from the plane and holds while it boils, the
+    // electric counterpart of the fire's flame fan: same beds, same cooling.
+    // Each filament re-routes on its own beat, so the fan never jumps all at once.
+    const rise = ramp(.01, .1, t), cool = 1 - ramp(.5, .84, t);
+    if (rise > 0 && cool > 0) {
+      const H = r * (2.2 + 1.0 * p) * rise * (.45 + .55 * cool), front = [], back = [];
+      const field = reach * .8 * rise * (.6 + .4 * cool);
+      spikes(c, field, H * .95, Math.PI, tau, 11, key + Math.floor(age * 8) * 3, null, false, [[1, dark ? ink : '#dcd0f5']]);
+      const beds = [[-.64, -.62, .58], [-.38, -.32, .92], [-.13, -.1, .7], [.11, .14, .82], [.36, .36, 1], [.62, .6, .6]];
+      beds.forEach(([bx, tilt, tall], i) => {
+        const k = key + Math.floor(age * 11 + noise(key + i)) * 19 + i * 23;
+        if (i % 2 && noise(k) < .25) return; // the side filaments drop out for a beat now and then
+        const x0 = reach * .7 * bx, len = H * tall * (.86 + .22 * noise(k + 1));
+        bolt(i % 2 ? back : front, x0, 0, x0 + tilt * len * .8, -len, r * (i % 2 ? .27 : .34) * (.6 + .4 * cool), k, 1, 4, .19, 0,
+          { torn:.16, vary:k });
+      });
+      paint(c, back, violet, dark); paint(c, front, gold, dark);
+    }
+    // The main channel re-strikes along new routes, as real return strokes do.
+    // Two strands share its elbows and braid where their torn kinks part.
+    const strokes = [[0, .13], [.16, .245], [.28, .34]];
+    const on = strokes.findIndex(([a, b]) => t >= a && t < b);
+    if (on >= 0) {
+      const k = key + on * 17 + boil * 3, front = [], back = [], w = r * (.32 + .06 * p) * (on ? .82 : 1);
+      bolt(back, x + r * .6 * (noise(k + 4) - .3), -h * .92, r * .15, 0, r * .16, k + 40, 1, 7, .2, .45, { torn:.2 });
+      bolt(front, x, -h, 0, 0, w, k, 3, 8, .15, .45, { torn:.18, vary:k });
+      bolt(front, x, -h, 0, 0, w * .42, k, 0, 8, .15, .3, { torn:.42, tornKey:k + 77 });
+      paint(c, back, violet, dark); paint(c, front, gold, dark);
+    }
+    // A spiked splash at the contact, full size within three frames.
+    const grow = ramp(0, .045, t), shrink = 1 - ramp(.2, .42, t);
+    if (grow > 0 && shrink > 0) {
+      const s = grow * (.55 + .45 * shrink);
+      spikes(c, r * (1.6 + .6 * p) * s, r * (1.45 + .55 * p) * s, Math.PI, tau, 9, key + boil * 5, gold, dark);
+    }
+    pops(c, r, t, key + 500, reach, dark);
+    sparks(c, r, t, seed, down, 18, 1 + .4 * p, dark);
+    motes(c, r, t, seed, reach);
+    crackles(c, r, t, key + 900, reach * .45, .3, .86);
+  }
+
+  function impact(c, r, p, t, seed) {
+    const age = t * .43, boil = Math.floor(age * boilRate), key = Math.floor(seed * 23) + boil * 5;
+    const dark = age < impactFrame, fade = 1 - ramp(.5, 1, t), grow = ramp(0, .1, t);
     if (fade <= 0) return;
-    c.save(); c.globalAlpha*=fade;
-    const radius=r*(.12+1.68*travel);
-    glow(c,0,0,radius*1.20,r*(.12+.31*travel),'#fff7cd','rgba(245,181,66,.39)','rgba(162,103,75,0)');
-    // Several disjoint sectors advance along the ground plane, leaving the
-    // central contact visible. The inner edge breaks up before the outer one.
-    for (let i=0;i<7;i++) {
-      const a=i*tau/7+noise(seed+i)*.31;
-      const arc=.31+noise(seed+9+i)*.55;
-      const rad=radius*(.76+.29*noise(seed+i*5));
-      const x=k=>Math.cos(a+arc*k)*rad, y=k=>Math.sin(a+arc*k)*rad*.235;
-      c.beginPath(); c.moveTo(x(0),y(0));
-      for (let j=1;j<=7;j++) {
-        const u=j/7, jolt=1+(noise(seed+31*i+j)-.5)*.14;
-        c.lineTo(x(u)*jolt,y(u)*jolt);
-      }
-      c.lineTo(x(.59)*.95,y(.59)*.81); c.lineTo(x(.4)*.99,y(.4)*.95);
-      c.closePath(); c.fillStyle=i%3?'#ffdf83':'#c48d55'; c.fill();
+    c.save(); c.globalAlpha *= fade;
+    const s = r * (.55 + .35 * p), list = [];
+    for (let i = 0; i < 3; i++) {
+      const a = Math.PI * (1.22 + .28 * i + .12 * (noise(key + i) - .5)), len = s * (1.15 + .6 * noise(key + i + 3)) * grow;
+      bolt(list, 0, 0, Math.cos(a) * len, Math.sin(a) * len, r * .075, key + i * 13, 1, 5, .18);
     }
-    // Skipping streamers spring from different parts of the expanding edge.
-    // Foreshortening is applied after drawing, so they hug the struck plane.
-    c.save(); c.scale(1,.26);
-    const edge=1-ramp(.46,.90,t);
-    for(let i=0;i<5;i++) {
-      const a=i*tau/5+noise(seed+i)*.71, b=a+(i%2?.54:-.48);
-      channel(c,Math.cos(a)*radius*.29,Math.sin(a)*radius*.29,
-        Math.cos(b)*radius*(1.0+.31*noise(seed+42+i)),Math.sin(b)*radius,
-        r*.46,Math.floor(seed*7)+i,warm,edge,ramp(0,.14,t));
-    }
-    c.restore();
-    for (let i=0;i<16;i++) {
-      const a=noise(seed*3+i*11),b=noise(seed+i*5),z=noise(seed+3+i*7);
-      const u=clamp((t-z*.12)/(1-z*.12));
-      if (!u) continue;
-      const vx=(a-.5)*3.8,vy=-(.55+b*2.25),pull=1.72;
-      const x=r*(vx*u+down.x*pull*u*u),y=r*(vy*u+down.y*pull*u*u);
-      const streak=r*(.05+.095*z)*(1-.70*u);
-      splinter(c,x,y,(vx+2*down.x*pull*u)*streak,(vy+2*down.y*pull*u)*streak,
-        r*(.012+.013*b)*(1-u),i%4===0?'#8075cb':i%3?'#e3a245':'#fff6ce');
-    }
+    paint(c, list, gold, dark);
+    spikes(c, s * 1.05 * grow, s * .9 * grow, Math.PI, tau, 7, key, gold, dark);
+    sparks(c, r * .7, t, seed, { x:0, y:1 }, 8, 1, dark);
     c.restore();
   }
 
-  function eruption(c,r,p,t,seed,down) {
-    const key=Math.floor(seed*19),h=r*(2.78+.93*p),span=r*(1.22+.49*p);
-    const x=r*(noise(key)-.5)*1.02;
-    const leader=ramp(.008,.14,t),hit=.14,tail=clamp((t-hit)/(1-hit));
-    if (leader && t < hit) {
-      channel(c,x,-h,0,0,span*.85,key,cool,.72,leader);
-      glow(c,0,0,r*(.18+.48*leader),r*.14,'#ede4ff','rgba(133,111,211,.41)','rgba(119,96,185,0)');
-    }
-    if (t < hit) return;
-    spread(c,r,p,t,key);
-    contact(c,r*(.93+.30*p),tail,seed,down);
-    const first=1-ramp(.235,.37,t);
-    const echo=ramp(.32,.35,t)*(1-ramp(.39,.53,t));
-    if (first>.01 || echo>.01) {
-      const light=Math.max(first,echo*.85);
-      c.save(); c.globalAlpha*=light;
-      glow(c,x*.51,-h*.49,span*.85,h*.57,'rgba(157,126,145,.55)','rgba(203,163,136,.33)','rgba(185,150,149,0)');
-      glow(c,0,-r*.12,r*.93,r*.45,'#fff4bf','rgba(245,190,113,.55)','rgba(211,153,125,0)');
-      c.restore();
-      channel(c,x,-h,0,0,span,key,warm,first);
-      channel(c,x+r*.27,-h*.89,0,0,span*.79,key+5,warm,echo);
-      const flash=(1-ramp(.17,.35,t))+.45*echo;
-      c.save(); c.globalAlpha*=clamp(flash);
-      for (let i=0;i<9;i++) {
-        const angle=i*tau/9+noise(seed+i)*.45;
-        const len=r*(.44+noise(key+i)*.96);
-        splinter(c,0,0,Math.cos(angle)*len,Math.sin(angle)*len*.54,r*.043,'#fff6d0');
-      }
-      c.restore();
-    }
+  // Inside the open slit the paper is gone, so a soft light can stay here.
+  function interior(c, width, depth, time, seed) {
+    glow(c, -width * .07, 0, width * .49, depth * .98, '#9672b6', 'rgba(82,62,125,.86)', 'rgba(59,48,89,0)');
+    const boil = Math.floor(time * boilRate);
+    if (noise(boil + seed) < .4) return;
+    const list = [];
+    bolt(list, -width * .4, depth * .15, width * .4, -depth * .15, depth * .2, boil * 3 + Math.floor(seed * 7), 1, 6, .12);
+    paint(c, list, violet);
   }
 
-  function interior(c,width,depth,time,seed) {
-    const cycle=time*.96+noise(seed),u=cycle%1;
-    glow(c,-width*.07,0,width*.49,depth*.98,'#9672b6','rgba(82,62,125,.86)','rgba(59,48,89,0)');
-    if(u<.64)channel(c,-width*.40,depth*.19,width*.39,-depth*.22,depth*1.12,
-      Math.floor(cycle)+seed,cool,1-ramp(.28,.64,u),ramp(0,.15,u));
+  // A struck gate keeps discharging like the fire's jet: a bundle of filaments
+  // that boils and flickers, taller right after the hit and shrinking as it cools.
+  function vent(c, unit, heat, age, seed) {
+    const key = Math.floor(seed * 7), fresh = 1 - ramp(0, .4, age);
+    const h = unit * 1.75 * (.35 + .75 * heat) * (1 + .3 * fresh);
+    // A pale flat body gives the jet the fire's mass; the bolts boil inside it.
+    spikes(c, h * .34, h * .95, Math.PI, tau, 5, key + Math.floor(age * 8) * 3, null, false, [[1, '#dcd0f5']]);
+    const front = [], back = [];
+    for (let i = 0; i < 3; i++) {
+      const k = key + Math.floor(age * 11 + noise(key + i)) * 11 + i * 7;
+      if (i !== 1 && noise(k + 5) < .3) continue;
+      const lean = (i - 1) * .42 + (noise(k) - .5) * .4, len = h * (i === 1 ? 1 : .58 + .28 * noise(k + 2));
+      bolt(i === 1 ? front : back, (i - 1) * unit * .1, 0, Math.sin(lean) * len, -Math.cos(lean) * len,
+        unit * (i === 1 ? .2 : .15) * (1 + .25 * fresh), k, 1, 4, .19, 0);
+    }
+    paint(c, back, violet); paint(c, front, gold);
+    const crown = unit * (.24 + .18 * heat) * (1 + .6 * fresh);
+    spikes(c, crown, crown * .8, Math.PI, tau, 6, key + Math.floor(age * boilRate) * 5, gold);
+  }
+  // A small crackle for the gate rim, pointing along `angle`.
+  function crackle(c, x, y, size, key, angle) {
+    if (size <= .3) return;
+    const list = [];
+    bolt(list, x, y, x + Math.cos(angle) * size * 2.2, y + Math.sin(angle) * size * 2.2, size * .3, key, 0, 4, .26);
+    paint(c, list, gold);
   }
 
-  function vent(c,unit,heat,age,seed,entry) {
-    const cycle=age*.91+noise(seed)*.16,u=cycle%1;
-    const light=1-ramp(.19,.64,u);
-    if(light<=0)return;
-    const key=Math.floor(cycle)+Math.floor(seed*7);
-    const side=noise(key)>.5?1:-1;
-    const h=unit*(entry?.57:1.23)*(.47+.59*heat);
-    c.save(); c.globalAlpha*=light;
-    const x=side*h*.48;
-    if(entry)channel(c,x,-h,0,0,h*.95,key,cool,.8,ramp(0,.18,u));
-    else channel(c,0,0,x,-h,h*.85,key,warm,.90,ramp(0,.14,u));
-    glow(c,0,0,unit*.59,unit*.15,'#fff2be','rgba(202,150,115,.42)','rgba(163,130,199,0)');
+  // Ball lightning: a spiked head that spins as it boils, dragging a zigzag
+  // ribbon along the sampled arc, solid like the fire's comet tail.
+  function projectile(c, o, size) {
+    const boil = Math.floor(o.age * boilRate), key = boil * 7 + o.hops * 31;
+    const trail = o.trail.concat([{ x:o.x, y:o.y }]);
+    if (trail.length > 2) {
+      const n = trail.length;
+      const pts = trail.map((q, i) => {
+        if (i === 0 || i === n - 1) return q;
+        const a = trail[i - 1], b = trail[i + 1], dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1;
+        const off = (i % 2 ? 1 : -1) * size * (.25 + .35 * noise(key + i)) * (i / n);
+        return { x:q.x - dy / l * off, y:q.y + dx / l * off };
+      });
+      paint(c, [{ pts, w0:0, w1:size }], violet);
+    }
+    c.save(); c.translate(o.x, o.y); c.rotate(boil * .9);
+    spikes(c, size * 1.6, size * 1.6, 0, tau, 7, key, gold);
     c.restore();
   }
 
-  function projectile(c,o,size) {
-    const trail=o.trail,frame=Math.floor(o.age*12),key=frame+o.hops*7;
-    c.save();
-    if (trail.length>1) {
-      // Follow the sampled ballistic arc. A blue streamer peels away from
-      // the gold filament and rejoins it at the moving head.
-      const first=trail[0],mid=trail[Math.floor(trail.length*.53)];
-      const angle=Math.atan2(o.vy,o.vx),sx=-Math.sin(angle)*size*.48,sy=Math.cos(angle)*size*.48;
-      channel(c,first.x,first.y,mid.x+sx,mid.y+sy,size*1.25,key,cool,.70);
-      channel(c,mid.x+sx,mid.y+sy,o.x,o.y,size*1.67,key+3,cool,.96);
-      channel(c,first.x,first.y,mid.x,mid.y,size*.85,key+5,warm,.8);
-      channel(c,mid.x,mid.y,o.x,o.y,size*1.56,key+9,warm);
+  function mantle(c, pose, mouth) {
+    const { phase, heat, blow } = pose, boil = Math.floor(phase * boilRate);
+    for (const side of [-1, 1]) {
+      const key = boil * 5 + (side + 1) * 3;
+      if (noise(key) < .35) continue;
+      const x = side * (.78 + .035 * Math.sin(phase * 2 + side)), y = .35 + .055 * Math.sin(phase * 2.8 + side);
+      const list = [];
+      bolt(list, x, y, x + side * (.18 + .22 * noise(key + 1)), y + .28 + .3 * noise(key + 2), .04, key, 1, 4, .22);
+      if (heat > .5) bolt(list, x, y, x + side * .46, y - .2, .034 * (heat - .5) * 2, key + 9, 0, 4, .22);
+      paint(c, list, heat > .5 ? gold : violet);
     }
-    c.translate(o.x,o.y);c.rotate(Math.atan2(o.vy,o.vx));c.scale(size,size);
-    glow(c,0,0,2.0,1.35,'#fff6bf','rgba(166,133,236,.7)','rgba(119,95,192,0)');
-    for(let i=0;i<3;i++) {
-      const angle=i*tau/3+o.age*5.6;
-      c.save(); c.rotate(angle);
-      c.beginPath(); c.moveTo(-.76,-.71); c.bezierCurveTo(-1.69,-.08,-.94,.85,-.33,.96);
-      c.quadraticCurveTo(-1.50,.13,-.76,-.71);
-      c.fillStyle=i?'#8477b8':'#f4cc78';c.fill();c.restore();
-    }
-    splinter(c,-.85,.20,2.26,-.48,.18,'#fff4bc');
-    splinter(c,-.19,.68,.58,-1.58,.13,'#ffffff');c.restore();
-  }
-
-  function mantle(c,pose,mouth) {
-    const {phase,heat,blow}=pose;
-    for(const side of [-1,1]) {
-      const cycle=phase*1.18+(side+1)*.24,u=cycle%1;
-      const energy=ramp(0,.10,u)*(1-ramp(.29,.64,u));
-      if (energy<=0)continue;
-      const x=side*(.78+.035*Math.sin(phase*2+side)),y=.35+.055*Math.sin(phase*2.8+side);
-      const key=Math.floor(cycle)*3+(side+1);
-      c.save();c.globalAlpha*=energy;
-      glow(c,x,y,.30,.22,'#f1dcff','rgba(144,115,214,.46)','rgba(127,102,199,0)');
-      channel(c,x,y,side*.22,.66,.41,key,cool,.98,ramp(0,.15,u));
-      if (heat>.50)channel(c,x,y,side*.98,-.03,.31,key+2,warm,(heat-.5)*1.72);
+    if (blow > .01 && mouth) {
+      c.save(); c.translate(mouth.x, mouth.y);
+      spikes(c, .34 * blow, .34 * blow, 0, tau, 6, boil * 3, gold);
       c.restore();
     }
-    if(blow>.01 && mouth) {
-      const {x,y}=mouth;
-      glow(c,x,y,.57*blow,.42*blow,'#fff5c5','rgba(169,132,230,.76)','rgba(139,111,229,0)');
-      channel(c,x-.46*blow,y-.13*blow,x,y,.30*blow,Math.floor(phase*9),cool);
-      splinter(c,x-.13*blow,y+.25*blow,.28*blow,-.55*blow,.042*blow,'#fffbe9');
-    }
   }
 
-  function impact(c,r,p,t,seed) {
-    const fade=1-ramp(.22,.90,t);
-    if(fade<=0)return;
-    c.save(); c.globalAlpha*=fade;
-    const spread=r*(.37+.28*p);
-    glow(c,0,0,spread*(.55+t),spread*.43,'#fff6c9','rgba(209,165,121,.4)','rgba(144,118,185,0)');
-    for (let i=0;i<3;i++) {
-      const a=(i+.17+noise(seed+i)*.47)*Math.PI/3;
-      const len=spread*(.5+.79*noise(seed+i+8));
-      channel(c,0,0,Math.cos(a)*len,-Math.sin(a)*len,spread*.41,seed+i,
-        i===0?cool:warm,.95,ramp(0,.18,t));
-    }
-    c.restore();
-  }
-
-  globalThis.InkLightning={eruption,interior,vent,projectile,mantle,impact};
+  globalThis.InkLightning = { eruption, interior, vent, crackle, projectile, mantle, impact };
 })();
