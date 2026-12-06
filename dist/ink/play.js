@@ -126,7 +126,7 @@ function advance(dt){
   const eruption=world.events.some(e=>e.kind==='eruption');
   for(const e of world.events){
     if(e.kind==='hit'&&eruption)continue;
-    instrument.accent(e.kind,e.power,{x:world.actor.x/width,y:world.actor.y/height},edition);
+    instrument.accent(e.kind,e.power,{x:(e.x??world.actor.x)/width,y:world.actor.y/height},edition,e.hops);
   }
   world.events.length=0;
 }

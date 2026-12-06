@@ -13,7 +13,7 @@
   ];
   const clamp = (v,min,max) => Math.max(min,Math.min(max,v));
   const bankNames = Array.from({length:26},(_,i)=>'tw'+(i+1))
-    .concat(backing.map((_,i)=>'back_tr'+(i+1)));
+    .concat(backing.map((_,i)=>'back_tr'+(i+1)),globalThis.ElementVoices?.samples??[]);
   function padAt(x,y) {
     return 1+clamp(Math.floor(y*9),0,8)*3+clamp(Math.floor(x*3),0,2);
   }
@@ -280,20 +280,31 @@
         this.pulses=this.pulses.filter(p=>p.at<=now);
       }
     }
-    // Keep rare gameplay accents underneath the line performance.
-    accent(kind,power,pos,edition='fire'){
+    // Keep rare gameplay accents underneath the line performance. The shot,
+    // its hit and the relay eruption are the element's own sound effects, snapped
+    // to the sixteenth grid so they play in time with the backing.
+    accent(kind,power,pos,edition='fire',hops=0){
       if(!this.ready()||this.origin===null)return;
-      if(edition!=='fire'&&(kind==='cast'||kind==='eruption')){
-        this.elementSounds??=createElementAudio();
-        const sound=edition==='ice'?(kind==='cast'?'frost':'blizzard'):'thunder';
-        this.elementSounds.play(this.ctx,sound,this.graph.bus);
+      const now=this.ctx.currentTime;
+      if((kind==='cast'||kind==='hit'||kind==='eruption')&&globalThis.ElementVoices){
+        this.elementVoices??=ElementVoices.create();
+        const at=when(now,this.origin,ElementVoices.sixteenth);
+        const sound=this.elementVoices.play(this.ctx,{main:this.graph.bus,send:this.graph.delay,buffers:this.buffers},edition,kind,at,
+          {power,hops,pan:(pos.x*2-1)*.6});
+        if(sound&&sound.duck<1)this.duck(at,sound.duck);
         return;
       }
       const id={swallow:8,pop:power>.8?22:9,land:8,cast:3,hit:5,eruption:24}[kind];
-      if(id)this.play(id,when(this.ctx.currentTime,this.origin),pos,kind==='eruption'?.56:.23);
+      if(id)this.play(id,when(now,this.origin),pos,kind==='eruption'?.56:.23);
+    }
+    // Dip the backing under a big hit, the way a sidechained mix breathes.
+    duck(at,depth){
+      const g=this.graph.musicGain.gain,full=backing[this.track].gain;
+      g.cancelScheduledValues(at);g.setValueAtTime(full,at);
+      g.linearRampToValueAtTime(full*depth,at+.012);g.setTargetAtTime(full,at+.07,.11);
     }
     reset(){
-      this.elementSounds?.stop();
+      this.elementVoices?.stop();
       this.previewPending=false;
       this.cancel();this.began=false;this.origin=null;this.switchedTake=null;this.pulses.length=0;this.lastSlot.clear();
       for(const s of this.backSources){try{s.stop()}catch{}}
@@ -322,8 +333,8 @@
       this.mobileOutput.stop();
       if(!ctx)return;
       ctx.onstatechange=null;
-      this.elementSounds?.stop();
-      this.elementSounds=null;
+      this.elementVoices?.stop();
+      this.elementVoices=null;
       this.voices.clear();this.backSources.clear();this.currentBacking=null;
       this.origin=null;this.switchedTake=null;this.lastSlot.clear();this.pulses=[];
       this.rollVoice=null;this.clockSample=null;
@@ -419,5 +430,5 @@
       }
     }
   }
-  globalThis.StrokeSound=Object.freeze({Instrument,padAt,walkCells,when,rollInterval});
+  globalThis.StrokeSound=Object.freeze({Instrument,padAt,walkCells,when,rollInterval,makeGraph});
 })();

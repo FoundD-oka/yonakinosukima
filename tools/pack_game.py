@@ -31,8 +31,10 @@ page = re.sub(r'<link rel="stylesheet" href="ink/play\.css(?:\?[^"]*)?">',
 samples = sorted((dist / "sound").glob("*.mp3"))
 bank = {p.stem: base64.b64encode(p.read_bytes()).decode("ascii") for p in samples}
 expected = {f"tw{i}" for i in range(1, 27)} | {f"back_tr{i}" for i in range(1, 5)}
+# Element sound effects: the cuts element-voices.js lists in its sources table.
+expected |= set(re.findall(r"\b(sel_\w+):", (dist / "ink/element-voices.js").read_text()))
 if bank.keys() != expected:
-    raise ValueError("Incomplete touch:waves sample bank")
+    raise ValueError("Incomplete sample bank: " + ", ".join(sorted(bank.keys() ^ expected)))
 bundled.insert(0, '<script type="application/json" id="stroke-bank">' + json.dumps(bank, separators=(",", ":")) + "</script>")
 page = page.replace("</body>", "\n".join(bundled) + "\n</body>")
 class EmbeddedOnly(HTMLParser):

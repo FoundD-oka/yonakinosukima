@@ -65,7 +65,7 @@ class World{
     this.actor={...this.home,vx:0,vy:0};this.facing=.1;this.spin=0;this.impact=0;this.arc=null;this.set('idle');
   }
   set(state){this.state=state;this.age=0;this.idleAge=0}
-  notify(kind,power=1){this.events.push({kind,power});if(this.events.length>32)this.events.shift()}
+  notify(kind,power=1,detail){this.events.push({kind,power,...detail});if(this.events.length>32)this.events.shift()}
   noteDrawing(){if(this.state==='inside'||this.state==='idle')this.idleAge=0}
   clearPower(){
     this.combo=0;this.orbs=[];this.marks=[];this.events=[];this.impact=0;
@@ -220,8 +220,8 @@ class World{
   strike(g,o,hit){
     this.fireHits++;g.heat=1;g.charge=Math.max(g.charge,o.energy);
     g.chargePosition=hit.pathPosition;
-    const power=clamp(o.energy+.20);this.mark('impact',hit.pos,g.normal,power);this.notify('hit',power);
-    if(o.hops>=1){this.relays++;this.mark('eruption',hit.pos,g.normal,power);this.notify('eruption',power);
+    const power=clamp(o.energy+.20),at={hops:o.hops,x:hit.pos.x};this.mark('impact',hit.pos,g.normal,power);this.notify('hit',power,at);
+    if(o.hops>=1){this.relays++;this.mark('eruption',hit.pos,g.normal,power);this.notify('eruption',power,at);
       if(dist(this.actor,hit.pos)<this.r*4)this.impact=1}
     if(o.hops>=4)return;
     const packet={hops:o.hops+1,energy:power};
