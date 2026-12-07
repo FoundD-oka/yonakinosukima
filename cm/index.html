@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ヨナキのすきま CM</title>
+<style>
+  html,body{margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif}
+  body.render canvas{position:fixed;left:0;top:0;width:1080px;height:1920px}
+  body:not(.render){display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px}
+  body:not(.render) canvas{height:calc(100vh - 70px);aspect-ratio:9/16;background:#000}
+  #bar{display:flex;gap:8px;align-items:center;width:min(90vw,600px)}
+  #bar input{flex:1}
+  body.render #bar{display:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="bar"><button id="play">再生</button><input id="seek" type="range" min="0" max="23.2" step="0.01" value="0"><span id="time">0.00</span></div>
+<audio id="mix" src="build/mix.wav" preload="auto"></audio>
+<script src="cm.js"></script>
+</body>
+</html>

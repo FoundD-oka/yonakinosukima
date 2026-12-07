@@ -1,0 +1,21 @@
+{
+  "name": "yonaki-cm",
+  "version": "1.0.0",
+  "scripts": {
+    "capture": "node capture.js fire plays/fire.json capture/fire && node capture.js ice plays/ice.json capture/ice && node capture.js thunder plays/thunder.json capture/thunder && node capture.js fire plays/dj.json capture/dj",
+    "plan": "node plan.js",
+    "stills": "node render.js stills",
+    "video": "node render.js video 60 build/video.mp4",
+    "audio": "python3 tools/mix.py",
+    "mux": "zsh tools/mux.sh build/Yonaki-CM.mp4",
+    "build": "npm run plan && npm run video && npm run audio && npm run mux",
+    "rebuild": "npm run capture && npm run build"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "ヨナキのすきま 縦型ショートCM (1080x1920, 60fps)",
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}
